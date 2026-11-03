@@ -8,7 +8,7 @@ Automação completa para solicitar jogos de PS4 via Telegram (ou CLI), buscar n
 
 1. **Pedido**: Você envia o nome do jogo no Telegram (ex: `Bloodborne`).
 2. **Busca no Catálogo**: O bot pesquisa no seu site / dlpsgame e obtém os dados do jogo.
-3. **Análise com Gemini LLM**: A IA analisa as opções e seleciona automaticamente a versão ideal:
+3. **Análise com LLM (Totalmente Desacoplada)**: A IA analisa as opções e seleciona automaticamente a versão ideal:
    * 1º Prioridade: Voz/Dublagem em Português.
    * 2º Prioridade: Legendas em Português (USA > EUR).
    * Servidor: Preferência absoluta para **Akirabox**.
@@ -20,51 +20,44 @@ Automação completa para solicitar jogos de PS4 via Telegram (ou CLI), buscar n
 
 ---
 
-## 🚀 Configuração
+## 🤖 Provedores de LLM Suportados (Totalmente Configurável)
 
-### 1. Pré-requisitos do Sistema
-Já configurados na sua máquina:
-* `aria2c`, `unrar`, `7z`
-* `Zen Browser` em execução com a extensão Kitsune e FastForward
-* `DirectPackageInstaller.Desktop` em `~/Documentos/DirectPackageInstaller/`
+Você pode trocar de provedor apenas alterando as variáveis no `.env`:
 
-### 2. Configurar o arquivo `.env`
-Edite o arquivo `/home/veli/Projects/ps4-games-downloader/.env`:
-
-```env
-# Token do seu bot no Telegram (crie com @BotFather)
-TELEGRAM_BOT_TOKEN=seu_token_aqui
-
-# Seu ID do Telegram (para proteger o bot; opcional)
-TELEGRAM_ALLOWED_USERS=
-
-# Chave gratuita da API do Gemini (https://aistudio.google.com/)
-GEMINI_API_KEY=sua_gemini_api_key_aqui
-GEMINI_MODEL=gemini-2.5-flash
-
-# Site catálogo (dlpsgame.com ou o domínio do seu próprio site)
-SITE_BASE_URL=https://dlpsgame.com
-DEFAULT_ARCHIVE_PASSWORD=DLPSGAME.COM
-
-# Diretório de destino no HDD
-DOWNLOAD_DIR=/mnt/HDD/Downloads/PS4
-
-# Configurações do PS4 e PC
-PS4_IP=192.168.100.8
-PC_IP=192.168.100.10
-```
+| Provedor | Custo / Plano | Configuração no `.env` |
+| :--- | :--- | :--- |
+| **Google Gemini** (Padrão) | Gratuito no AI Studio | `LLM_PROVIDER=gemini`<br>`LLM_API_KEY=sua_chave`<br>`LLM_MODEL=gemini-2.5-flash` |
+| **Groq Cloud** | Gratuito e Ultra Rápido | `LLM_PROVIDER=groq`<br>`LLM_API_KEY=sua_chave`<br>`LLM_MODEL=llama-3.3-70b-versatile` |
+| **OpenRouter** | Gratuito (modelos `:free`) | `LLM_PROVIDER=openrouter`<br>`LLM_API_KEY=sua_chave`<br>`LLM_MODEL=meta-llama/llama-3.3-70b-instruct:free` |
+| **Ollama** | 100% Local / Offline | `LLM_PROVIDER=ollama`<br>`LLM_MODEL=qwen2.5:latest` |
+| **DeepSeek** | Pago / Baixíssimo Custo | `LLM_PROVIDER=deepseek`<br>`LLM_API_KEY=sua_chave`<br>`LLM_MODEL=deepseek-chat` |
+| **Custom / vLLM** | Personalizado | `LLM_PROVIDER=custom`<br>`LLM_BASE_URL=http://localhost:8000/v1` |
 
 ---
 
-## 💻 Como Executar
+## 🚀 Instalação e Uso
 
-### Modo Bot do Telegram:
+### 1. Pré-requisitos
+* `aria2c`, `unrar`, `7z` (instalados no sistema)
+* `Zen Browser` em execução com a extensão Kitsune
+* `DirectPackageInstaller.Desktop` em `~/Documentos/DirectPackageInstaller/`
+
+### 2. Configurar o `.env`
+Edite o arquivo `/home/veli/Projects/ps4-games-downloader/.env`:
+```bash
+cp .env.example .env
+nano .env
+```
+
+### 3. Como Executar
+
+#### Modo Bot do Telegram:
 ```bash
 cd /home/veli/Projects/ps4-games-downloader
 .venv/bin/python main.py --bot
 ```
 
-### Modo Terminal / CLI (para testes rápidos):
+#### Modo Terminal / CLI (para testes rápidos):
 ```bash
 cd /home/veli/Projects/ps4-games-downloader
 .venv/bin/python main.py "Bloodborne"

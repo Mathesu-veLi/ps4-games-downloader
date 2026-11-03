@@ -1,15 +1,13 @@
 import json
-from typing import List, Optional
+import re
+import logging
+from abc import ABC, abstractmethod
+from typing import List, Optional, Type
 from pydantic import BaseModel, Field
-from google import genai
-from google.genai import types
-from config import GEMINI_API_KEY, GEMINI_MODEL, DEFAULT_ARCHIVE_PASSWORD
 
+import config
 
-class DownloadItem(BaseModel):
-    name: str = Field(description="Nome do item (ex: Jogo Base, Update 1.09, DLCs)")
-    url: str = Field(description="URL de download extraída (preferindo Akirabox)")
-    server: str = Field(description="Nome do servidor (ex: Akirabox, 1fichier, VikingFile, etc.)")
+logger = logging.getLogger(__name__)
 
 
 class SelectedGameRelease(BaseModel):
@@ -40,36 +38,147 @@ REGRAS DE SELEÇÃO E PRIORIZAÇÃO DA VERSÃO:
 6. DLCs: Inclua todos os links de DLCs disponíveis para a versão escolhida.
 7. Senha (Password): Procure na página por texto indicando senha (ex: "Password: DLPSGAME.COM", "Password: ..."). Se não encontrar, defina como "{default_password}".
 
+RESPONDA OBRIGATORIAMENTE EM FORMATO JSON ESTRUTURADO COM O SEGUINTE ESQUEMA:
+{{
+  "title": "string",
+  "cusa": "string",
+  "region": "string",
+  "has_portuguese_audio": boolean,
+  "has_portuguese_subtitles": boolean,
+  "audio_languages": ["string"],
+  "subtitle_languages": ["string"],
+  "reason_for_choice": "string",
+  "archive_password": "string",
+  "game_base_url": "string ou null",
+  "update_url": "string ou null",
+  "dlc_urls": ["string"]
+}}
+
 HTML DA PÁGINA:
 {html_content}
 """
 
 
+def _clean_json_response(raw_text: str) -> str:
+    """Remove blocos de markdown ```json ... ``` se existirem."""
+    text = raw_text.strip()
+    match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
+    if match:
+        return match.group(1).strip()
+    return text
+
+
+class BaseLLMProvider(ABC):
+    @abstractmethod
+    def generate_json(self, prompt: str) -> str:
+        pass
+
+
+class GeminiProvider(BaseLLMProvider):
+    def __init__(self, api_key: str, model: str):
+        from google import genai
+        from google.genai import types
+        self.client = genai.Client(api_key=api_key)
+        self.model = model
+        self.types = types
+
+    def generate_json(self, prompt: str) -> str:
+        response = self.client.models.generate_content(
+            model=self.model,
+            contents=prompt,
+            config=self.types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=SelectedGameRelease,
+                temperature=0.1
+            )
+        )
+        return response.text
+
+
+class OpenAICompatibleProvider(BaseLLMProvider):
+    """
+    Suporta Groq, OpenRouter, DeepSeek, Ollama e qualquer provedor compatível com OpenAI.
+    """
+    def __init__(self, api_key: str, model: str, base_url: Optional[str] = None):
+        from openai import OpenAI
+        self.client = OpenAI(
+            api_key=api_key or "local-placeholder",
+            base_url=base_url or None
+        )
+        self.model = model
+
+    def generate_json(self, prompt: str) -> str:
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=[
+                {"role": "system", "content": "Você é um assistente extrator de dados JSON estrito."},
+                {"role": "user", "content": prompt}
+            ],
+            response_format={"type": "json_object"},
+            temperature=0.1
+        )
+        return response.choices[0].message.content
+
+
+def get_provider() -> BaseLLMProvider:
+    provider = config.LLM_PROVIDER
+    api_key = config.LLM_API_KEY
+    model = config.LLM_MODEL
+    base_url = config.LLM_BASE_URL
+
+    logger.info(f"Inicializando provedor LLM: {provider} (modelo: {model})")
+
+    if provider == "gemini":
+        if not api_key:
+            raise ValueError("LLM_API_KEY / GEMINI_API_KEY não configurada no .env para o provedor Gemini!")
+        return GeminiProvider(api_key=api_key, model=model)
+
+    elif provider == "groq":
+        # Groq (Tier Gratuito rápido: llama-3.3-70b-versatile, qwen-2.5-32b)
+        groq_url = base_url or "https://api.groq.com/openai/v1"
+        groq_model = model if model != "gemini-2.5-flash" else "llama-3.3-70b-versatile"
+        return OpenAICompatibleProvider(api_key=api_key, model=groq_model, base_url=groq_url)
+
+    elif provider == "openrouter":
+        # OpenRouter (Modelos gratuitos com final :free)
+        or_url = base_url or "https://openrouter.ai/api/v1"
+        or_model = model if model != "gemini-2.5-flash" else "meta-llama/llama-3.3-70b-instruct:free"
+        return OpenAICompatibleProvider(api_key=api_key, model=or_model, base_url=or_url)
+
+    elif provider == "ollama":
+        # Ollama local
+        ollama_url = base_url or "http://localhost:11434/v1"
+        ollama_model = model if model != "gemini-2.5-flash" else "qwen2.5:latest"
+        return OpenAICompatibleProvider(api_key="ollama", model=ollama_model, base_url=ollama_url)
+
+    elif provider == "deepseek":
+        # DeepSeek API
+        ds_url = base_url or "https://api.deepseek.com"
+        ds_model = model if model != "gemini-2.5-flash" else "deepseek-chat"
+        return OpenAICompatibleProvider(api_key=api_key, model=ds_model, base_url=ds_url)
+
+    else:
+        # Qualquer outro endpoint OpenAI-compatible (ex: Together, vLLM, custom)
+        if not base_url:
+            raise ValueError(f"Para provedores customizados, configure LLM_BASE_URL no arquivo .env!")
+        return OpenAICompatibleProvider(api_key=api_key, model=model, base_url=base_url)
+
+
 def parse_game_page(html_content: str, query: str) -> SelectedGameRelease:
     """
-    Usa o Gemini para analisar o HTML da página do jogo e extrair a versão ideal
-    e todos os seus links de download (Base, Update, DLC).
+    Analisa a página do jogo usando o provedor LLM configurado (Gemini, Groq, OpenRouter, Ollama, etc.)
+    e retorna o objeto estruturado com a versão e links selecionados.
     """
-    if not GEMINI_API_KEY:
-        raise ValueError("GEMINI_API_KEY não configurada no arquivo .env!")
-
-    client = genai.Client(api_key=GEMINI_API_KEY)
+    provider = get_provider()
 
     prompt = PROMPT_TEMPLATE.format(
         query=query,
-        default_password=DEFAULT_ARCHIVE_PASSWORD,
+        default_password=config.DEFAULT_ARCHIVE_PASSWORD,
         html_content=html_content
     )
 
-    response = client.models.generate_content(
-        model=GEMINI_MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=SelectedGameRelease,
-            temperature=0.1
-        )
-    )
+    raw_response = provider.generate_json(prompt)
+    clean_json_str = _clean_json_response(raw_response)
+    data = json.loads(clean_json_str)
 
-    result_json = json.loads(response.text)
-    return SelectedGameRelease(**result_json)
+    return SelectedGameRelease(**data)
