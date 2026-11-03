@@ -23,13 +23,15 @@ async def run_cli(query: str):
         print(f"❌ Nenhum resultado encontrado para '{query}'.")
         return
 
-    print(f"✅ Encontrado: {results[0]['title']} ({results[0]['url']})")
+    print(f"✅ {len(results)} candidatos encontrados:")
+    for r in results:
+        print(f"   • {r['title']} ({r['url']})")
 
-    print(f"\n📄 2. Obtendo conteúdo da página...")
-    page_data = await catalog.get_game_page_content(results[0]["url"])
+    print(f"\n📄 2. Obtendo conteúdo das páginas em paralelo...")
+    candidate_pages = await asyncio.gather(*[catalog.get_game_page_content(r["url"]) for r in results])
 
-    print(f"\n🧠 3. Analisando versões e preferências de idioma com a LLM...")
-    parsed = llm_parser.parse_game_page(page_data["content_html"], query)
+    print(f"\n🧠 3. Comparando edições, suporte a idiomas e patches com a LLM...")
+    parsed = llm_parser.parse_game_candidates(candidate_pages, query)
 
     print("\n--------------------------------------------------------")
     print(f"Título: {parsed.title}")

@@ -2,7 +2,7 @@ import json
 import re
 import logging
 from abc import ABC, abstractmethod
-from typing import List, Optional, Type
+from typing import List, Optional, Type, Union
 from pydantic import BaseModel, Field
 
 import config
@@ -11,14 +11,14 @@ logger = logging.getLogger(__name__)
 
 
 class SelectedGameRelease(BaseModel):
-    title: str = Field(description="Título do jogo")
-    cusa: str = Field(description="Código CUSA da versão (ex: CUSA03173)")
+    title: str = Field(description="Título da postagem/edição vencedora")
+    cusa: str = Field(description="Código CUSA da versão (ex: CUSA00900 ou CUSA03173)")
     region: str = Field(description="Região (ex: USA, EUR, JPN)")
     has_portuguese_audio: bool = Field(description="Se possui áudio/voz em português")
     has_portuguese_subtitles: bool = Field(description="Se possui legendas em português")
     audio_languages: List[str] = Field(description="Lista de idiomas de áudio disponíveis")
     subtitle_languages: List[str] = Field(description="Lista de idiomas de legenda disponíveis")
-    reason_for_choice: str = Field(description="Explicação concisa do porquê essa versão foi selecionada segundo as regras de idioma")
+    reason_for_choice: str = Field(description="Explicação detalhada do porquê essa postagem e versão venceram as outras candidatas")
     archive_password: str = Field(description="Senha para descompactar os arquivos encontrada na página (ou DLPSGAME.COM)")
     game_base_url: Optional[str] = Field(description="Link de download do jogo base (Akirabox preferencial)")
     update_title: Optional[str] = Field(description="Nome do update selecionado (ex: Update 1.09 + Free Cam + 30fps frame pacing fix)")
@@ -27,24 +27,27 @@ class SelectedGameRelease(BaseModel):
     dlc_urls: List[str] = Field(default_factory=list, description="Lista de links de download das DLCs (Akirabox preferencial)")
 
 
-PROMPT_TEMPLATE = """Você é um especialista em extração e curadoria de dados de páginas de download de jogos de PS4 (no formato do site dlpsgame).
+PROMPT_TEMPLATE = """Você é um especialista em curadoria e extração de dados de páginas de download de jogos de PS4 (no formato do site dlpsgame).
 
-Abaixo está o conteúdo HTML da página de um jogo solicitado pelo usuário: "{query}".
+O usuário pediu o jogo: "{query}".
 
 PERFIL DO CONSOLE DE DESTINO:
 - Modelo: {ps4_model} (Hardware Base / Slim)
 - Firmware: {ps4_firmware}
 - Jailbreak: {ps4_hen_version}
 
-REGRAS DE SELEÇÃO E PRIORIZAÇÃO DA VERSÃO:
-1. Prioridade Máxima de Idioma: Versão que possua VOZ / ÁUDIO em Português (PT-BR ou PT).
-2. Segunda Prioridade de Idioma: Se nenhuma tiver voz em português, escolha a versão que tenha LEGENDAS em Português (geralmente é a versão USA, mas se só a EUR tiver, escolha EUR).
-3. Se nenhuma tiver português, escolha a versão mais completa em Inglês (preferência USA).
+COMPARAÇÃO E ESCOLHA ENTRE MÚLTIPLAS POSTAGENS / EDIÇÕES DO MESMO JOGO:
+O catálogo pode conter mais de uma postagem para o mesmo jogo (ex: "Bloodborne Complete Edition" vs "Bloodborne Game of The Year Edition").
+Você deve comparar TODAS as postagens candidatas fornecidas abaixo e escolher A MELHOR POSTAGEM E VERSÃO segundo as regras:
+1. Regra Fundamental de Idioma: A postagem/versão que tiver ÁUDIO / VOZ em Português (PT-BR) vence AUTOMATICAMENTE todas as outras que tiverem apenas legendas ou inglês.
+   - Exemplo clássico real: "Bloodborne Complete Edition" possui a versão CUSA00900 (USA) com dublagem e legendas em PT-BR para o mercado americano, enquanto "Bloodborne Game of The Year Edition" só possui versão europeia (EUR CUSA03173) com dublagem em inglês e apenas legendas em PT. Portanto, a Complete Edition DEVE ser a escolhida!
+2. Se nenhuma das postagens tiver voz em PT-BR, a que tiver LEGENDAS em Português (PT-BR) vence (preferência USA > EUR).
+3. Se houver empate no idioma, escolha a edição mais completa (Complete Edition / GOTY / Deluxe > Standard).
 4. Servidor de Download: SEMPRE dê preferência absoluta para links do servidor AKIRABOX (akirabox.com ou akirabox.to). Se não houver Akirabox, selecione outro disponível (1fichier, VikingFile, etc.).
 
 AVALIAÇÃO INTELIGENTE DE ATUALIZAÇÕES (UPDATES / MODS):
-O console do usuário é um {ps4_model} (hardware base com cooler/energia dimensionados para 30 FPS nos jogos pesados).
-Analise todas as opções de update disponíveis para a versão escolhida:
+O console do usuário é um {ps4_model} (hardware base com cooler e APU dimensionados para 30 FPS nos jogos pesados).
+Analise todas as opções de update disponíveis na postagem vencedora:
 - SE houver mods de estabilidade, frame pacing fix a 30 FPS ou correções específicas para console Base/Slim (ex: '30fps frame pacing fix', 'This is mainly for base PS4 users', 'stutter fix'): DÊ PREFERÊNCIA A ESTA OPÇÃO. No Bloodborne, por exemplo, o "Update 1.09 + Free Cam + 30fps frame pacing fix" é o ideal absoluto para PS4 Slim, corrigindo o problema histórico de frame pacing sem superaquecer o console.
 - EVITE patches agressivos de 1080p60fps ou 720p60fps para o PS4 Slim em jogos pesados, pois a GPU do Slim não sustenta 60fps, causa stuttering severo (prejudicial a jogos souls/ação) e superaquece o console (esses patches foram projetados para PS4 Pro ou emuladores).
 - Se os únicos updates modificados forem 60fps instáveis para Slim e não houver patch de frame pacing/estabilidade, selecione o Update oficial padrão mais recente (ex: Update 1.09 oficial).
@@ -71,8 +74,8 @@ RESPONDA OBRIGATORIAMENTE EM FORMATO JSON ESTRUTURADO COM O SEGUINTE ESQUEMA:
   "dlc_urls": ["string"]
 }}
 
-HTML DA PÁGINA:
-{html_content}
+CONTEÚDO DAS POSTAGENS CANDIDATAS:
+{candidates_content}
 """
 
 
@@ -113,9 +116,6 @@ class GeminiProvider(BaseLLMProvider):
 
 
 class OpenAICompatibleProvider(BaseLLMProvider):
-    """
-    Suporta Groq, OpenRouter, DeepSeek, Ollama e qualquer provedor compatível com OpenAI.
-    """
     def __init__(self, api_key: str, model: str, base_url: Optional[str] = None):
         from openai import OpenAI
         self.client = OpenAI(
@@ -151,42 +151,47 @@ def get_provider() -> BaseLLMProvider:
         return GeminiProvider(api_key=api_key, model=model)
 
     elif provider == "groq":
-        # Groq (Tier Gratuito rápido: llama-3.3-70b-versatile, qwen-2.5-32b)
         groq_url = base_url or "https://api.groq.com/openai/v1"
         groq_model = model if model != "gemini-2.5-flash" else "llama-3.3-70b-versatile"
         return OpenAICompatibleProvider(api_key=api_key, model=groq_model, base_url=groq_url)
 
     elif provider == "openrouter":
-        # OpenRouter (Modelos gratuitos com final :free)
         or_url = base_url or "https://openrouter.ai/api/v1"
         or_model = model if model != "gemini-2.5-flash" else "meta-llama/llama-3.3-70b-instruct:free"
         return OpenAICompatibleProvider(api_key=api_key, model=or_model, base_url=or_url)
 
     elif provider == "ollama":
-        # Ollama local
         ollama_url = base_url or "http://localhost:11434/v1"
         ollama_model = model if model != "gemini-2.5-flash" else "qwen2.5:latest"
         return OpenAICompatibleProvider(api_key="ollama", model=ollama_model, base_url=ollama_url)
 
     elif provider == "deepseek":
-        # DeepSeek API
         ds_url = base_url or "https://api.deepseek.com"
         ds_model = model if model != "gemini-2.5-flash" else "deepseek-chat"
         return OpenAICompatibleProvider(api_key=api_key, model=ds_model, base_url=ds_url)
 
     else:
-        # Qualquer outro endpoint OpenAI-compatible (ex: Together, vLLM, custom)
         if not base_url:
             raise ValueError(f"Para provedores customizados, configure LLM_BASE_URL no arquivo .env!")
         return OpenAICompatibleProvider(api_key=api_key, model=model, base_url=base_url)
 
 
-def parse_game_page(html_content: str, query: str) -> SelectedGameRelease:
+def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGameRelease:
     """
-    Analisa a página do jogo usando o provedor LLM configurado (Gemini, Groq, OpenRouter, Ollama, etc.)
-    e retorna o objeto estruturado com a versão e links selecionados.
+    Compara múltiplas postagens candidatas encontradas para a busca do jogo,
+    avaliando títulos, edições, suporte a idiomas (voz PT-BR > legenda PT-BR)
+    e selecionando a postagem e versão vencedora.
     """
     provider = get_provider()
+
+    formatted_candidates = []
+    for idx, page in enumerate(candidate_pages, start=1):
+        formatted_candidates.append(
+            f"=== POSTAGEM CANDIDATA {idx}: {page['title']} (URL: {page['url']}) ===\n"
+            f"{page['content_html']}\n"
+        )
+
+    candidates_content = "\n\n".join(formatted_candidates)
 
     prompt = PROMPT_TEMPLATE.format(
         query=query,
@@ -194,7 +199,7 @@ def parse_game_page(html_content: str, query: str) -> SelectedGameRelease:
         ps4_firmware=config.PS4_FIRMWARE,
         ps4_hen_version=config.PS4_HEN_VERSION,
         default_password=config.DEFAULT_ARCHIVE_PASSWORD,
-        html_content=html_content
+        candidates_content=candidates_content
     )
 
     raw_response = provider.generate_json(prompt)
@@ -202,3 +207,8 @@ def parse_game_page(html_content: str, query: str) -> SelectedGameRelease:
     data = json.loads(clean_json_str)
 
     return SelectedGameRelease(**data)
+
+
+def parse_game_page(html_content: str, query: str) -> SelectedGameRelease:
+    """Wrapper para compatibilidade com análise de página única."""
+    return parse_game_candidates([{"title": "Jogo Encontrado", "url": "", "content_html": html_content}], query)

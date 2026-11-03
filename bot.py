@@ -105,17 +105,17 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
             await status_msg.edit_text(f"❌ Nenhum jogo encontrado para a busca: `{query}`.", parse_mode="Markdown")
             return
 
-        selected_game = results[0]
+        titles_found = "\n".join(f"• {r['title']}" for r in results)
         await status_msg.edit_text(
-            f"📄 Jogo encontrado: **{selected_game['title']}**\n🧠 Analisando versões e idiomas com a LLM...",
+            f"🔍 **{len(results)} candidatos encontrados:**\n{titles_found}\n\n🧠 Comparando edições, idiomas e patches com a LLM...",
             parse_mode="Markdown"
         )
 
-        # 2. Obtém conteúdo da página
-        page_data = await catalog.get_game_page_content(selected_game["url"])
+        # 2. Obtém conteúdo das páginas candidatas em paralelo
+        candidate_pages = await asyncio.gather(*[catalog.get_game_page_content(r["url"]) for r in results])
 
-        # 3. LLM analisa a melhor versão
-        parsed = llm_parser.parse_game_page(page_data["content_html"], query)
+        # 3. LLM analisa e compara as páginas para selecionar a melhor versão
+        parsed = llm_parser.parse_game_candidates(candidate_pages, query)
 
         audio_str = ", ".join(parsed.audio_languages) if parsed.audio_languages else "Não especificado"
         sub_str = ", ".join(parsed.subtitle_languages) if parsed.subtitle_languages else "Não especificado"
