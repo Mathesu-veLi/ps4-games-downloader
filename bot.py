@@ -125,7 +125,9 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
             f"🆔 **CUSA:** `{parsed.cusa}` | **Região:** {parsed.region}\n"
             f"🗣️ **Áudio:** {audio_str}\n"
             f"💬 **Legendas:** {sub_str}\n"
-            f"💡 **Critério:** {parsed.reason_for_choice}\n"
+            f"📦 **Update:** {parsed.update_title or 'Update Selecionado'}\n"
+            f"🎯 **Motivo do Update:** {parsed.reason_for_update_choice or 'Otimizado para o console'}\n"
+            f"💡 **Critério de Versão:** {parsed.reason_for_choice}\n"
             f"🔑 **Senha:** `{parsed.archive_password}`\n\n"
             "⏳ Iniciando resolução de links e download..."
         )
@@ -136,7 +138,8 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         if parsed.game_base_url:
             download_queue.append(("Jogo Base", parsed.game_base_url))
         if parsed.update_url:
-            download_queue.append(("Update Oficial", parsed.update_url))
+            update_label = parsed.update_title or "Update"
+            download_queue.append((update_label, parsed.update_url))
         for idx, dlc_url in enumerate(parsed.dlc_urls, start=1):
             download_queue.append((f"DLC {idx}", dlc_url))
 

@@ -36,7 +36,9 @@ async def run_cli(query: str):
     print(f"CUSA: {parsed.cusa} | Região: {parsed.region}")
     print(f"Áudio PT: {'Sim' if parsed.has_portuguese_audio else 'Não'} ({', '.join(parsed.audio_languages)})")
     print(f"Legendas PT: {'Sim' if parsed.has_portuguese_subtitles else 'Não'} ({', '.join(parsed.subtitle_languages)})")
-    print(f"Critério da escolha: {parsed.reason_for_choice}")
+    print(f"Update Selecionado: {parsed.update_title or 'Padrão'}")
+    print(f"Motivo do Update: {parsed.reason_for_update_choice or 'Otimizado para PS4 Slim'}")
+    print(f"Critério da versão: {parsed.reason_for_choice}")
     print(f"Senha dos arquivos: {parsed.archive_password}")
     print("--------------------------------------------------------\n")
 
@@ -44,7 +46,8 @@ async def run_cli(query: str):
     if parsed.game_base_url:
         download_queue.append(("Jogo Base", parsed.game_base_url))
     if parsed.update_url:
-        download_queue.append(("Update Oficial", parsed.update_url))
+        update_label = parsed.update_title or "Update"
+        download_queue.append((update_label, parsed.update_url))
     for idx, dlc_url in enumerate(parsed.dlc_urls, start=1):
         download_queue.append((f"DLC {idx}", dlc_url))
 

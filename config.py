@@ -33,6 +33,11 @@ PC_IP = os.getenv("PC_IP", "192.168.100.10")
 PS4_PORT = int(os.getenv("PS4_PORT", "9090"))
 DPI_PORT = int(os.getenv("DPI_PORT", "8080"))
 
+# PS4 Hardware & Jailbreak Profile (para seleção inteligente de patches/updates)
+PS4_MODEL = os.getenv("PS4_MODEL", "PS4 Slim")
+PS4_FIRMWARE = os.getenv("PS4_FIRMWARE", "9.00")
+PS4_HEN_VERSION = os.getenv("PS4_HEN_VERSION", "GoldHEN v2.4b18.3")
+
 # Downloader Settings
 ARIA2C_MAX_CONNECTIONS = int(os.getenv("ARIA2C_MAX_CONNECTIONS", "8"))
 ARIA2C_SPLIT = int(os.getenv("ARIA2C_SPLIT", "8"))

@@ -21,7 +21,9 @@ class SelectedGameRelease(BaseModel):
     reason_for_choice: str = Field(description="Explicação concisa do porquê essa versão foi selecionada segundo as regras de idioma")
     archive_password: str = Field(description="Senha para descompactar os arquivos encontrada na página (ou DLPSGAME.COM)")
     game_base_url: Optional[str] = Field(description="Link de download do jogo base (Akirabox preferencial)")
-    update_url: Optional[str] = Field(description="Link de download da atualização oficial mais recente (Akirabox preferencial)")
+    update_title: Optional[str] = Field(description="Nome do update selecionado (ex: Update 1.09 + Free Cam + 30fps frame pacing fix)")
+    reason_for_update_choice: Optional[str] = Field(description="Explicação concisa do porquê esse update específico foi escolhido para o hardware do console")
+    update_url: Optional[str] = Field(description="Link de download do update ideal selecionado (Akirabox preferencial)")
     dlc_urls: List[str] = Field(default_factory=list, description="Lista de links de download das DLCs (Akirabox preferencial)")
 
 
@@ -29,14 +31,27 @@ PROMPT_TEMPLATE = """Você é um especialista em extração e curadoria de dados
 
 Abaixo está o conteúdo HTML da página de um jogo solicitado pelo usuário: "{query}".
 
+PERFIL DO CONSOLE DE DESTINO:
+- Modelo: {ps4_model} (Hardware Base / Slim)
+- Firmware: {ps4_firmware}
+- Jailbreak: {ps4_hen_version}
+
 REGRAS DE SELEÇÃO E PRIORIZAÇÃO DA VERSÃO:
 1. Prioridade Máxima de Idioma: Versão que possua VOZ / ÁUDIO em Português (PT-BR ou PT).
 2. Segunda Prioridade de Idioma: Se nenhuma tiver voz em português, escolha a versão que tenha LEGENDAS em Português (geralmente é a versão USA, mas se só a EUR tiver, escolha EUR).
 3. Se nenhuma tiver português, escolha a versão mais completa em Inglês (preferência USA).
 4. Servidor de Download: SEMPRE dê preferência absoluta para links do servidor AKIRABOX (akirabox.com ou akirabox.to). Se não houver Akirabox, selecione outro disponível (1fichier, VikingFile, etc.).
-5. Atualizações (Updates): Escolha o update oficial padrão (ex: Update 1.09 oficial). Evite versões modificadas (como 720p60fps, 1080p60fps, freecam) a menos que não haja o update oficial padrão.
-6. DLCs: Inclua todos os links de DLCs disponíveis para a versão escolhida.
-7. Senha (Password): Procure na página por texto indicando senha (ex: "Password: DLPSGAME.COM", "Password: ..."). Se não encontrar, defina como "{default_password}".
+
+AVALIAÇÃO INTELIGENTE DE ATUALIZAÇÕES (UPDATES / MODS):
+O console do usuário é um {ps4_model} (hardware base com cooler/energia dimensionados para 30 FPS nos jogos pesados).
+Analise todas as opções de update disponíveis para a versão escolhida:
+- SE houver mods de estabilidade, frame pacing fix a 30 FPS ou correções específicas para console Base/Slim (ex: '30fps frame pacing fix', 'This is mainly for base PS4 users', 'stutter fix'): DÊ PREFERÊNCIA A ESTA OPÇÃO. No Bloodborne, por exemplo, o "Update 1.09 + Free Cam + 30fps frame pacing fix" é o ideal absoluto para PS4 Slim, corrigindo o problema histórico de frame pacing sem superaquecer o console.
+- EVITE patches agressivos de 1080p60fps ou 720p60fps para o PS4 Slim em jogos pesados, pois a GPU do Slim não sustenta 60fps, causa stuttering severo (prejudicial a jogos souls/ação) e superaquece o console (esses patches foram projetados para PS4 Pro ou emuladores).
+- Se os únicos updates modificados forem 60fps instáveis para Slim e não houver patch de frame pacing/estabilidade, selecione o Update oficial padrão mais recente (ex: Update 1.09 oficial).
+- Explique no campo "reason_for_update_choice" o motivo da escolha desse update considerando o console {ps4_model}.
+
+5. DLCs: Inclua todos os links de DLCs disponíveis para a versão escolhida (priorizando Akirabox).
+6. Senha (Password): Procure na página por texto indicando senha (ex: "Password: DLPSGAME.COM", "Password: ..."). Se não encontrar, defina como "{default_password}".
 
 RESPONDA OBRIGATORIAMENTE EM FORMATO JSON ESTRUTURADO COM O SEGUINTE ESQUEMA:
 {{
@@ -50,6 +65,8 @@ RESPONDA OBRIGATORIAMENTE EM FORMATO JSON ESTRUTURADO COM O SEGUINTE ESQUEMA:
   "reason_for_choice": "string",
   "archive_password": "string",
   "game_base_url": "string ou null",
+  "update_title": "string ou null",
+  "reason_for_update_choice": "string ou null",
   "update_url": "string ou null",
   "dlc_urls": ["string"]
 }}
@@ -173,6 +190,9 @@ def parse_game_page(html_content: str, query: str) -> SelectedGameRelease:
 
     prompt = PROMPT_TEMPLATE.format(
         query=query,
+        ps4_model=config.PS4_MODEL,
+        ps4_firmware=config.PS4_FIRMWARE,
+        ps4_hen_version=config.PS4_HEN_VERSION,
         default_password=config.DEFAULT_ARCHIVE_PASSWORD,
         html_content=html_content
     )
