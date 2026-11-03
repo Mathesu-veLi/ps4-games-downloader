@@ -1,0 +1,36 @@
+import os
+from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv()
+
+BASE_DIR = Path(__file__).resolve().parent
+
+# Telegram Settings
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
+_allowed_users_raw = os.getenv("TELEGRAM_ALLOWED_USERS", "")
+TELEGRAM_ALLOWED_USERS = [int(u.strip()) for u in _allowed_users_raw.split(",") if u.strip().isdigit()]
+
+# Gemini API Settings
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+
+# Catalog / Site Settings
+SITE_BASE_URL = os.getenv("SITE_BASE_URL", "https://dlpsgame.com").rstrip("/")
+DEFAULT_ARCHIVE_PASSWORD = os.getenv("DEFAULT_ARCHIVE_PASSWORD", "DLPSGAME.COM")
+
+# Storage & Paths
+DOWNLOAD_DIR = Path(os.getenv("DOWNLOAD_DIR", "/mnt/HDD/Downloads/PS4"))
+DIRECT_PACKAGE_INSTALLER_PATH = Path(
+    os.getenv("DIRECT_PACKAGE_INSTALLER_PATH", "/home/veli/Documentos/DirectPackageInstaller/DirectPackageInstaller.Desktop")
+)
+
+# Network / PS4 Settings (defaulting to Settings.ini values)
+PS4_IP = os.getenv("PS4_IP", "192.168.100.8")
+PC_IP = os.getenv("PC_IP", "192.168.100.10")
+PS4_PORT = int(os.getenv("PS4_PORT", "9090"))
+DPI_PORT = int(os.getenv("DPI_PORT", "8080"))
+
+# Downloader Settings
+ARIA2C_MAX_CONNECTIONS = int(os.getenv("ARIA2C_MAX_CONNECTIONS", "8"))
+ARIA2C_SPLIT = int(os.getenv("ARIA2C_SPLIT", "8"))

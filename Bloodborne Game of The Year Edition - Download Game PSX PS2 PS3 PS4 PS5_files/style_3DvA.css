@@ -1,0 +1,467 @@
+/* -----------------------------------------------
+Blogger Template Style
+Name    : Moviescope
+Author  : wdxtreme
+Updated by: sora Team (Strictly Fix Sidebar & Footer Transparent)
+----------------------------------------------- */
+html {
+    background: #131314 !important; /* Màu nền Gemini cho khoảng không rìa ngoài cùng */
+}
+body {
+    background: #131314 url() fixed center -96px !important; /* Màu nền Gemini cho khu vực phía trên quanh Logo */
+    color: #333;
+    font: x-small Trebuchet MS;
+    font-size: small;
+    text-align: left;
+    margin: 0;
+}
+a:link { color: #015bb3; text-decoration: none }
+a:visited { color: #015bb3; text-decoration: none }
+a:hover { color: #333; text-decoration: none }
+a img { border-width: 0 }
+#navbar-iframe { height: 0; visibility: hidden; display: none }
+
+/* header */
+#header {
+    background: transparent;
+    -webkit-border-top-left-radius: 2px;
+    -webkit-border-top-right-radius: 2px;
+    -moz-border-radius-topleft: 2px;
+    -moz-border-radius-topright: 2px;
+    border-top-left-radius: 2px;
+    border-top-right-radius: 2px;
+    padding: 29px 0;
+    overflow: hidden;
+    margin-top: 0px;
+}
+#logo { padding-left: 0px; }
+.container_12 {
+    margin-left: auto;
+    margin-right: auto;
+    width: 1245px;
+    overflow: hidden;
+}
+.container_12 .grid_4 { width: 312px; }
+
+/* search block in header */
+#block-search-form {
+    overflow: hidden;
+    padding-top: 25px;
+    float: right;
+}
+#block-search-form .form-type-textfield { float: right; }
+#block-search-form .form-type-textfield input, #form_search_404 .form-text {
+    background: #ffffff;
+    border: 1px solid #ccc;
+    height: 32px;
+    line-height: 32px;
+    padding: 0 6px 0 9px;
+    width: 251px;
+    -webkit-border-radius: 2px 0 0 2px;
+    -moz-border-radius: 2px 0 0 2px;
+    border-radius: 2px 0 0 2px
+}
+#block-search-form .form-submit {
+    float: right;
+    margin: -34px 0 0 266px;
+}
+#block-search-form .form-submit, #form_search_404 .form-submit {
+    background: url(https://4.bp.blogspot.com/-221YFRZmfWo/UrxtrBGi_fI/AAAAAAAAC24/oQ0olYu32Sk/s1600/bg_search.png) no-repeat 0 -65px;
+    border: 0.5px none;
+    cursor: pointer;
+    display: block;
+    height: 34px;
+    width: 34px;
+    padding: 0;
+    overflow: hidden;
+    text-indent: -9999px;
+}
+.grid_4 {
+    display: inline;
+    float: left;
+    position: relative;
+    margin-left: 10px;
+    margin-right: 10px;
+}
+.container_12 .grid_4 { width: 312px; }
+.grid_8 {
+    display: inline;
+    float: left;
+    position: relative;
+    margin-left: 10px;
+    margin-right: 10px;
+}
+.container_12 .grid_8 { width: 520px; }
+#block_social { margin-left: 120px; }
+
+/* =================================== Header (Social icons) ===================================*/
+.icon-wrapper {
+    line-height: 11px;
+    margin-top: 7px;
+}
+.icon-wrapper .icon-lists {
+    display: inline-block;
+    margin-right: 0px;
+}
+.icon-wrapper .icon-lists:hover { opacity: 0.8; }
+.icon-lists span {
+    background-repeat: no-repeat;
+    background-size: 100% auto;
+    display: block;
+    width: 25px;
+    height: 25px;
+}
+
+/* main menu */
+#main_menu {
+    background: url(https://dlpsgame.com/wp-content/uploads/2024/07/33556e-4-1.png) repeat-x 0 0;
+    height: 58px;
+    overflow: hidden;
+}
+#main_menu nav {
+    background: url(https://dlpsgame.com/wp-content/uploads/2024/07/33556e-4-1.png) no-repeat 5px -232px;
+    height: 58px;
+    margin-left: -10px;
+}
+#superfish_menu { margin-bottom: 0; }
+#superfish_menu li {
+    float: left;
+    height: 58px;
+    background: url(https://dlpsgame.com/wp-content/uploads/2024/07/33556e-4-1.png) no-repeat 0 -4px;
+    padding-left: 10px;
+}
+#superfish_menu li .corner {
+    height: 58px;
+    background: url(https://dlpsgame.com/wp-content/uploads/2024/07/33556e-4-1.png) no-repeat 100% -232px;
+    padding-right: 5px;
+    display: inline-block;
+    zoom: 1;
+    *display: inline;
+}
+#superfish_menu .last .corner_last {
+    height: 58px;
+    padding-right: 5px;
+    background: url(https://dlpsgame.com/wp-content/uploads/2024/07/33556e-4-1.png) no-repeat 100% -116px;
+    display: inline-block;
+    zoom: 1;
+    *display: inline;
+}
+#superfish_menu li a {
+    background: url(https://dlpsgame.com/wp-content/uploads/2024/07/33556e-4-1.png) repeat-x 0 0;
+    color: #ffffff;
+    font-family: 'PT Sans', sans-serif;
+    font-size: 17px;
+    letter-spacing: 0px;
+    line-height: 55px;
+    height: 58px;
+    padding: 0 26.9px;
+    text-decoration: none;
+    display: inline-block;
+    zoom: 1;
+    *display: inline;
+    font-weight: bold;
+}
+#superfish_menu li.active > a, #superfish_menu li a:hover, #superfish_menu .active .corner a {
+    color: #ffffff;
+    font-weight: bold;
+}
+#superfish_menu li a, #superfish_menu li.sfHover a {
+    background: url(https://dlpsgame.com/wp-content/uploads/2024/07/33556e-4-1.png) repeat-x 0 -58px;
+}
+
+/* sub menu */
+.container_12 .grid_12 { width: 1200px; }
+.sf-menu, .sf-menu * {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.sf-menu { line-height: 1.0; }
+.sf-menu ul {
+    position: absolute;
+    top: -999em;
+    width: 10em;
+}
+.sf-menu ul li {
+    width: 100%;
+    display: none;
+}
+#PopularPosts1 li, #PopularPosts2 li, #BlogList1 li {
+    float: left;
+    margin: 0 0 -4px 0;
+    padding: 0;
+}
+.item-thumbnail { margin: 0; padding: 0; }
+.item-thumbnail img {
+    width: 91px;
+    height: 112px;
+    margin: 0;
+    padding: 0;
+}
+.tooltip, .tooltipost {
+    display: inline;
+    position: relative;
+}
+.tooltip:hover:after {
+    background: #000;
+    content: attr(title);
+    position: absolute;
+    left: 0px;
+    bottom: 4px;
+    color: #fff;
+    z-index: 98;
+    font-size: 11px;
+    padding: 5px 3px 5px 3px;
+    text-align: center;
+    width: 85px;
+}
+.tooltipost:hover:after {
+    background: #000;
+    content: attr(title);
+    position: absolute;
+    left: 0px;
+    bottom: 4px;
+    color: #fff;
+    z-index: 98;
+    font-size: 11px;
+    padding: 5px 0 5px 0;
+    text-align: center;
+    width: 124px;
+}
+.sidebar-narrow { margin: 0 }
+#sidebar-narrow .widget { margin-bottom: 30px; }
+#sidebar-narrow { float: right; width: 160px; margin-right: 5px; border-right: 1px solid #eaeaea; padding: 0 14px 0 0; }
+
+/* Ép màu nền sáng trực tiếp cho cột bài viết chính */
+#main-wrapper {
+    width: 730px;
+    float: left;
+    word-wrap: break-word;
+    overflow: hidden;
+    border-right: 1px solid #eaeaea;
+    background: #FAF3E3 !important;
+}
+/* Ép màu nền vàng kem trực tiếp cho cột sidebar bên phải */
+#sidebar-wrapper, #sidebar1-wrapper {
+    padding: 0px 5px 0 0;
+    width: 300px;
+    float: right;
+    word-wrap: break-word;
+    overflow: hidden;
+    background: #fef5e7 !important;
+}
+
+/* XỬ LÝ TRIỆT ĐỂ Ô TRỐNG TRẮNG DO LỖI LỒNG HTML TRONG WIDGET GÂY RA */
+#sidebar-wrapper .widget, 
+#sidebar-wrapper .widget-content, 
+#sidebar-wrapper .HTML {
+    background: transparent !important; /* Làm trong suốt các ô trống dư thừa */
+}
+
+h2.date-header { margin: 1.5em 0 .5em }
+.post { margin: 10px; padding: 15px; border: 1px solid #e6e8ea; background: #FAF3E3; }
+.post .jump-link { display: none }
+.post h1, .post h2 { font: 25px Oswald; line-height: 1.2em; margin: .25em 0 0; padding: 0 0 4px; color: #f03f5a }
+.post h1 a, .post h1 a:visited, .post h1 strong, .post h2 a, .post h2 a:visited, .post h2 strong { color: #1f1f20 }
+.post h1 strong, .post h1 a:hover, .post h2 strong, .post h2 a:hover { color: #046dd5 }
+.post-body { font: 16px PT Sans Narrow; padding-top: 0px; line-height: 1em; margin: 0em 0 .7em; }
+.post-body blockquote { line-height: 1.3em; font-style: italic }
+.post-footer { color: #666; text-transform: none; letter-spacing: .01em; font: 12px Oswald; line-height: 1.4em; margin: .75em 0 }
+.comment-link { margin-left: .6em }
+.post img { overflow: hidden; margin-top: 5px; padding: 0 }
+.post blockquote { margin: 10px 10px 10px 20px; padding: 10px 15px 10px 15px; line-height: 1.6em; color: #111; background: #e6e6ea; border-left: 20px solid #bfbfc2 }
+.post blockquote p { margin: .75em 0 }
+table { width: 100%; border-collapse: collapse; border-spacing: 0; border: 1px solid #999; color: #444; margin: 10px 0 }
+table td, table th { text-align: left; border: 1px solid #999; padding: .4em .8em }
+table th { text-transform: uppercase; font-weight: 400; border: 1px solid #999 }
+table td { border: 1px solid #999 }
+table tr.even td { border: none }
+.comments { padding: 0 15px }
+#comments h4 { font-size: 16px; font-weight: 400; margin: 20px 0 }
+.cm_wrap { clear: both; margin-bottom: 10px; float: right; width: 100% }
+.cm_head { width: 60px; float: left; margin: 0 }
+.cm_avatar { vertical-align: middle; border: 1px solid #DDD; background: url(https://4.bp.blogspot.com/-POy-pvgzudE/Tz0SPxJXQnI/AAAAAAAAFUI/SlCAfDMFIhg/s1600/anonymous.jpg) center no-repeat; width: 35px; height: 35px; margin: 0; padding: 3px }
+.cm_avatar_a { vertical-align: middle; border: 1px solid #DDD; background: silver; background-position: center; background-repeat: no-repeat; width: 35px; height: 35px; margin: 0; padding: 3px }
+.cm_reply a { display: inline-block; border: 1px solid #C4C4C4; border-top-color:#E4E4E4; border-left-color:#E4E4E4; color: #424242 !important; text-align: center; text-decoration: none; background: #fff; font: 11px/18px sans-serif; margin: 0; padding: 1px 6px }
+.cm_reply a:hover { text-decoration: none !important; background: #aaa }
+.cm_entry { background: #fcfcfc; border: 1px solid #E4E4E4; overflow: hidden; padding: 16px }
+.cm_arrow { display: block; width: 9px; height: 18px; background: url(https://3.bp.blogspot.com/-NONrBLhghFk/To0nNB1LmkI/AAAAAAAAAI4/CAuzDfYiCiU/s1600/comment-arrow.gif) no-repeat; position: absolute; margin-left: -25px }
+.cm_info { margin-bottom: 5px; border: thin solid #E6E6E6; background-color: #F4F4F4; padding: 5px }
+.cm_info_a { margin-bottom: 5px; border: thin solid #E6E6E6; background-color: #e5e5e5; padding: 5px }
+.cm_name { font-size: 14px; color: #333 !important; text-decoration: none; float: left }
+.cm_name_a { font: bold 13px Arial; color: #333 !important; text-decoration: none; float: left }
+.cm_date { font-size: 10px; color: #999; text-decoration: none; float: right }
+.cm_date_a { font: normal 10px Arial; color: #333; text-decoration: none; float: right; padding-top: 5px }
+.cm_pagenavi { font-size: 10px; text-transform: uppercase; color: #666; text-shadow: 1px 1px #FFF; font-weight: 700 }
+.cm_pagenavi a { color: #666; text-decoration: none; padding: 10px }
+.cm_pagenavi span { color: #888; background: #fff; border: 1px solid #E0E0E0; padding: 4px }
+.comment-body-author { font-family: Arial; font-weight: 300 }
+.cm_entry p, .cm_entry_a p { clear: both; border: thin solid #E6E6E6; background-color: #fff; font-size: 13px; color: #333; word-wrap: break-word; padding: 5px }
+.cm_reply { padding-top: 5px }
+.cm_pagenavi a:hover { text-decoration: underline }
+#blog-pager { position: relative; top: 10px; width: auto; clear: both; font: bold 14px Arial; color: #015bb3; margin: 15px 0; padding: 5px 10px; }
+#blog-pager a { color: #333 }
+.feed-links { clear: both; line-height: 2.5em }
+.sidebar1 ul { list-style: none; padding: 0; margin: 0; }
+.sidebar1 .widget { margin: 0px 0px 0px; padding: 0 }
+.sidebar h2 { background-color: #33556e; background-image: url(https://1.bp.blogspot.com/-9FCgC3SpZ00/UPMiEedG1VI/AAAAAAAACl0/zLgl3K6_d3I/s1600/arrow_right.gif); background-repeat: no-repeat; background-position: right center; font: 14px Oswald; color: #fff; text-transform: uppercase; margin: 0; padding: 4px 0 5px 10px; text-shadow: -1px -1px #023b73 }
+#sidebar h2.active { background: #046cd3; background-image: url(https://2.bp.blogspot.com/-QB-QrnRTSJI/UPMiEYKozJI/AAAAAAAAClw/ieBOFWLIqlM/s1600/arrow_down.gif); background-repeat: no-repeat; background-position: right center }
+.sidebar { color: #666; line-height: 1.3em; border-top: none }
+.sidebar ul { list-style: none; margin: 0; padding: 5px }
+.sidebar5 ul { list-style: none; margin: 0; padding: 5px; background: #fef5e7 !important; } /* Gộp liền mạch khối danh mục trái */
+.sidebar5 h2 { background-color: #33556e; background-image: url(https://1.bp.blogspot.com/-9FCgC3SpZ00/UPMiEedG1VI/AAAAAAAACl0/zLgl3K6_d3I/s1600/arrow_right.gif); background-repeat: no-repeat; background-position: right center; font: 14px Oswald; color: #fff; text-transform: uppercase; margin: 0; padding: 4px 0 5px 10px; text-shadow: -1px -1px #33556ePrefix; }
+
+/* SỬA LỖI TẠI ĐÂY: Làm mượt các thẻ danh mục li phía bên trái */
+.sidebar5 li {
+    background: #fef5e7 url(https://2.bp.blogspot.com/-DZ7csl_JDJY/UtrGuHmQjxI/AAAAAAAAAIA/c004N-02S8U/s320/z2.gif) 3% 50% no-repeat !important;
+    list-style: none;
+    margin: 0;
+    padding: 0 0 0 25px;
+    line-height: 28px;
+    border-bottom: 1px solid #ebdcc5 !important; /* Thay viền xanh neon bằng viền tiệp màu vàng kem tinh tế */
+}
+.sidebar5 li:nth-child(2n+1) {
+    background: #fef5e7 url(https://2.bp.blogspot.com/-DZ7csl_JDJY/UtrGuHmQjxI/AAAAAAAAAIA/c004N-02S8U/s320/z2.gif) 3% 50% no-repeat !important;
+    border-top: none !important;
+}
+.sidebar5 li a, .post li a { color: #33556e; }
+.sidebar5 a:hover, .post li a:hover { color: #000; }
+.sidebar5 li:hover { background: #b3e225 url(https://2.bp.blogspot.com/-DZ7csl_JDJY/UtrGuHmQjxI/AAAAAAAAAIA/c004N-02S8U/s320/z2.gif) 3% 50% no-repeat !important; }
+.showpageOf { color: #333; margin: 2px; padding: 3px 6px; }
+.showpageNum a, .showpage a { color: #333; text-decoration: none; margin: 2px; padding: 3px 6px; }
+.showpageNum a:hover, .showpage a:hover, .showpagePoint { color: #0461be; margin: 2px; padding: 3px 6px; }
+
+/* Toàn bộ nền trống phía dưới chân 2 cột được phủ xanh đen Gemini */
+#outer-wrapper {
+    background: #1e1e20 !important; 
+    width: 1225px;
+    text-align: left;
+    font: 12px Arial;
+    margin: 0 auto;
+    padding: 10px;
+}
+.index { background: url(https://2.bp.blogspot.com/-3m9ZaGhFRqM/T-OcKK0I31I/AAAAAAAAG-U/0U2O4f5HYIw/s1600/video.png) no-repeat center left !important; float: right; font: 16px Oswald; color: #444; display: block; margin: 12px 0 0; padding: 0 10px 0 20px; }
+.index a, .index a:visited { color: #333; text-transform: none }
+.index a:hover { color: #046dd4; text-transform: none }
+
+/* footer */
+#footer {
+    -webkit-border-bottom-right-radius: 2px;
+    -webkit-border-bottom-left-radius: 2px;
+    -moz-border-radius-bottomright: 2px;
+    -moz-border-radius-bottomleft: 2px;
+    border-bottom-right-radius: 2px;
+    border-bottom-left-radius: 2px;
+    color: #696969;
+    padding: 20px 0 16px;
+    overflow: hidden;
+    margin-bottom: 20px;
+    background: transparent !important; /* ĐÃ CHUYỂN THÀNH TRONG SUỐT ĐỂ KHÔNG LỘ VỆT TRẮNG */
+}
+#footer a { color: #121212; text-decoration: none; }
+#block_footer_menu li {
+    float: left;
+    list-style: none outside none;
+    line-height: 100%;
+    padding: 0 8px 0 9px;
+    border-left: 1px solid #121212;
+}
+#block_footer_menu li.first { border-left: 0 none; padding-left: 0; }
+.menusearch { width: 240px; float: right; margin: 0 auto; padding: 0 auto }
+.searchform { margin-top: 0px; display: inline-block; zoom: 1; *display: inline; padding: 0; background: #eee; width: 240px; height: 27px; overflow: hidden; -webkit-border-radius: 3px; -moz-border-radius: 3px; border-radius: 3px; border: 1px solid #333; box-shadow: 0 0 5px 0 #666 inset; }
+.searchform input { font: italic 12px Arial; color: #222; line-height: 27px; height: 27px; padding: 0; margin: 0; }
+.searchform .searchfield { background: transparent; padding: 0 0 0 6px; margin: 0; width: 195px; height: 27px; border: 0px; outline: none; line-height: 27px; }
+.searchform .searchbutton { border: none; margin: 0; padding: 0; font-size: 12px; height: 25px; width: 27px; }
+.readmorecontent { text-align: right; width: 140px; float: right; margin-top: 10px }
+.readmorecontent a { padding: 0; color: #046dd5; text-decoration: none; font-weight: bold; }
+.readmorecontent a:hover { color: #ddd; text-decoration: none; }
+.maskolis h3 { font: 20px Oswald; margin: 0px; padding: 5px 10px }
+.maskolis h3 a, .maskolis h3 a:visited { color: #0470d9 }
+.maskolis h3 a:hover { color: #333 }
+.maskolis { width: 100%; overflow: hidden; margin-bottom: 0px; padding-bottom: 12px; }
+.maskolis .col_maskolis { background: #e6e6e6 url(https://4.bp.blogspot.com/-PE4DGGi62Rc/UAV05DVyMbI/AAAAAAAAHrQ/acf9emv3Od4/s1600/bar-bg2.png) repeat-x top; width: 158px; height: 230px; float: left; padding: 2px 3px 5px; margin: 10px 0 0 9px; text-align: center; border: 1px solid #c9c9c9 }
+.maskolis .maskolis_img { border: 5px solid #535355; margin: 15px 6px; width: 135px; height: 170px; transition: all 400ms ease-in-out; }
+.maskolis .maskolis_img:hover { border: 5px solid #000; opacity: .7; }
+.maskolis .posttitle { height: 20px; border: 0 none; line-height: 8px; margin: 0 5px 5px; padding: 2px }
+.maskolis .posttitle a { color: #222; font: 12px Oswald; line-height: 16px; text-shadow: 0 2px 2px #fff }
+.maskolis .posttitle a:hover { color: #33556e }
+#related-posts { float: left; width: auto; }
+#related-posts h1 { background: none; color: #33556e }
+#related-posts .maskolis_img { border: 4px solid #535355; padding: 0px 0px; width: 135px; height: 170px; transition: all 400ms ease-in-out; margin: 10px 7px 5px }
+#related-posts .maskolis_img:hover { border: 4px solid #000; opacity: .7; }
+.shadow { width: 960px; height: 32px; background: url(https://1.bp.blogspot.com/-jxemfWZZ39E/T_65sv622uI/AAAAAAAAHfQ/vaP9YXA0P5w/s1600/main-shadow.png) no-repeat center; margin: 0 auto }
+.postmeta { font-size: 11px; text-transform: uppercase; text-shadow: 0 2px 2px #fff; font-weight: 400; padding: 5px 0 }
+.author { color: #046dd5; background: url(https://1.bp.blogspot.com/-BHRCsN73acQ/UPKxKFtk-mI/AAAAAAAACcI/Vc9nAuUh7F8/s1600/user.png) left center no-repeat; padding: 2px 5px 2px 20px }
+.clock { color: #046dd5; background: url(https://2.bp.blogspot.com/-GEuHpjA0MF8/UPKxKPNlBwI/AAAAAAAACcE/aCzen2hdPS4/s1600/time.png) left center no-repeat; padding: 2px 5px 2px 20px }
+.clock a { color: #046dd5 }
+.clock a:hover { color: #333 }
+#block_copyright { margin-left: 450px; }
+#PopularPosts1 ul { list-style: none; counter-reset: li; right: -20px; width: 250px; }
+#PopularPosts1 li { position: relative; margin: 0 0 10px 0; right: -20px; width: 250px; }
+#PopularPosts1 ul li { background: #eee; position: relative; display: block; padding: .4em .2em .4em 2em; margin: .5em 0; background: #ddd; text-decoration: none; border-radius: .3em; transition: all .3s ease-out; }
+#PopularPosts1 ul li:before {
+    content: counter(li);
+    counter-increment: li;
+    position: absolute;
+    top: 50%;
+    margin: -1.3em;
+    height: 2em;
+    width: 2em;
+    line-height: 2em;
+    font-size: 15px;
+    color: #fff;
+    background: #066;
+    border: .2em solid #fff;
+    box-shadow: 0 8px 5px -7px #888;
+    text-align: center;
+    font-weight: bold;
+    border-radius: 2em;
+    left: 0;
+    transition: all .3s ease-out;
+}
+#PopularPosts1 ul li:hover { background: #eee; }
+#PopularPosts1 ul li:hover:before { transform: rotate(360deg); }
+#PopularPosts1 ul li a { font: 11px Times New Roman; color: #444; display: block; min-height: 25px; text-decoration: none; text-transform: uppercase; }
+#PopularPosts1 ul li a:hover { color: #444; }
+
+/*responsive sitemap*/
+#show-cat { float: left; margin: 20px 5% 20px 0; width: 25%; height: 389px; overflow-x: hidden; overflow-y: auto; line-height: 18px; border: 1px solid #ccc }
+#show-cat ul { margin: 0; border-top: 0px solid #ccc; padding: 0 }
+#show-cat ul li { list-style-type: none; margin: 0; border-right: 1px solid #ccc; padding: 0 }
+#show-cat ul li a { display: block; padding: 10px; border-bottom: 1px solid #ccc; }
+#show-cat ul li:last-child a { border-bottom: none; }
+#show-cat ul li a, #navi-cat a { background: #fff; color: #4d90f0; text-decoration: none }
+#show-cat ul li a, #navi-cat a, #navi-cat span { font-size: 14px }
+#show-cat ul li a:hover, #navi-cat a:hover { background: #14A6F8; color: #fff }
+#show-post { float: left; width: 69%; line-height: 1.6em }
+#show-post ul li { list-style-type: none; margin-left: -40px }
+#navi-cat { padding: 20px 0 }
+#navi-cat a { margin-right: 10px; border: 1px solid #ccc }
+#navi-cat a, #navi-cat span { padding: 5px 10px }
+#navi-cat span { float: right }
+@media screen and (max-width:768px) {
+    #show-cat { width: 35%; }
+    #show-post { width: 59%; }
+}
+@media screen and (max-width:480px) {
+    #show-cat { width: 100%; margin: 20px 0 }
+    #show-post { width: 100%; }
+}
+#main-wrapper { float: left; }
+#sidebar-wrapper, #sidebar1-wrapper { float: right; padding: 0px 0 0 10px; }
+.post { padding: 15px; text-align: justify }
+.post h1, .post h2 { font: 15px Oswald; line-height: 1em; margin: 0 0 8px; padding: 0 }
+.post img { background: #535355; padding: 2px; }
+.post img:hover { background: #000; opacity: .7; }
+.post-footer { display: none }
+.bar { background: #fef5e7 url() repeat-x top; list-style: none; width: 162px; margin: 10px 0 0 9px; text-align: center; height: 270px; display: inline; float: left; overflow: hidden; position: relative; padding: 2px 3px 5px; border: 1px solid #c9c9c9; }
+.bar h1, .bar h2 { height: 20px; border: 0 none; line-height: 8px; margin: 0 5px 5px; padding: 2px; color: #ccc }
+.bar h1 a, .bar h1 a:visited, .bar h2 a, .bar h2 a:visited { font: 10.5px Oswald; text-align: center; line-height: 13px; color: #222; }
+.bar h1 a:hover, .bar h2 a:hover { color: #046cd3 }
+.bar .postmeta { display: none }
+.bar .post-body { background: none; height: 245px; overflow: hidden; width: 167px; padding: 0px; margin: 0 0 .3cm; }
+.bar img { margin: 15px 6px 10px }
+.post-body img { display: block; padding: 0.5; margin: auto; }
+.post-body iframe { display: block; padding: 0; margin: auto; }
+.status-msg-wrap { border: 1px solid #ccc; line-height: 2; text-align: center; font-weight: bold; background: #ccc; }
+.phantrang { display: block; line-height: 4; text-align: center; }
