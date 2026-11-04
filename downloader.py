@@ -17,35 +17,44 @@ async def download_file(
     output_dir: Optional[Path] = None,
     custom_filename: Optional[str] = None,
     progress_callback: Optional[Callable[[int, str, str, str, str], asyncio.Future | None]] = None,
-    max_retries: int = 2,
+    max_retries: int = 5,
     retry_delay: float = 5.0,
     cancel_event: Optional[asyncio.Event] = None,
+    connections: Optional[int] = None,
+    split: Optional[int] = None,
 ) -> Path:
     """
     Baixa um arquivo utilizando aria2c em múltiplos segmentos de alta velocidade.
     Notifica o progresso através de progress_callback(percent, speed, eta, downloaded, total).
     Retorna o Path do arquivo baixado.
     Se cancel_event for fornecido e for setado, o download é interrompido.
+    Quando attempt >= 6, reduz para 1 conexão (fallback para rate-limiting 403).
     """
     target_dir = output_dir or DOWNLOAD_DIR
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    cmd = [
-        "aria2c",
-        "-d", str(target_dir),
-        "-x", str(ARIA2C_MAX_CONNECTIONS),
-        "-s", str(ARIA2C_SPLIT),
-        "-k", "1M",
-        "--summary-interval=2",
-        "--console-log-level=warn",
-        "--file-allocation=none",
-        "--allow-overwrite=true",
-    ]
+    # Usa valores do config se não forem sobrescritos
+    max_conn = connections if connections is not None else ARIA2C_MAX_CONNECTIONS
+    max_split = split if split is not None else ARIA2C_SPLIT
 
-    if custom_filename:
-        cmd.extend(["-o", custom_filename])
+    def build_cmd() -> list[str]:
+        c = [
+            "aria2c",
+            "-d", str(target_dir),
+            "-x", str(max_conn),
+            "-s", str(max_split),
+            "-k", "1M",
+            "--summary-interval=2",
+            "--console-log-level=warn",
+            "--file-allocation=none",
+            "--allow-overwrite=true",
+        ]
+        if custom_filename:
+            c.extend(["-o", custom_filename])
+        c.append(url)
+        return c
 
-    cmd.append(url)
+    cmd = build_cmd()
 
     last_error: Optional[Exception] = None
 
@@ -54,6 +63,16 @@ async def download_file(
             logger.warning(
                 f"Tentativa {attempt}/{max_retries + 1} para {url} (erro anterior: {last_error})"
             )
+            # Fallback: na 6ª tentativa em diante, reduz para 1 conexão
+            # para contornar rate-limiting 403 do servidor de download.
+            if attempt >= 6:
+                max_conn = 1
+                max_split = 1
+                cmd = build_cmd()
+                logger.warning(
+                    f"Fallback 1 conexão na tentativa {attempt}: "
+                    f"reduzindo conexões para {max_conn} e split para {max_split}"
+                )
             await asyncio.sleep(retry_delay)
 
         logger.info(f"Iniciando download aria2c (tentativa {attempt}) no diretório: {target_dir}")

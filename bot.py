@@ -33,6 +33,9 @@ logger = logging.getLogger(__name__)
 # Fila ou estado de instalações pendentes aguardando o PS4 ligar
 pending_installations = {}
 
+# Eventos de cancelamento de download ativos por user_id
+active_downloads: dict[int, asyncio.Event] = {}
+
 
 def is_user_authorized(user_id: int) -> bool:
     if not config.TELEGRAM_ALLOWED_USERS:
@@ -159,28 +162,118 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
             f"🗣️ **Áudio:** {audio_str}\n"
             f"💬 **Legendas:** {sub_str}\n"
             f"📦 **Update:** {parsed.update_title or 'Update Selecionado'}\n"
-            f"🎯 **Motivo do Update:** {parsed.reason_for_update_choice or 'Otimizado para o console'}\n"
-            f"💡 **Critério de Versão:** {parsed.reason_for_choice}\n"
-            f"🔑 **Senha:** `{parsed.archive_password}`\n\n"
-            "⏳ Iniciando resolução de links e download..."
         )
+
+        # Só explica motivo do update se for uma versão modificada/customizada.
+        if parsed.reason_for_update_choice:
+            summary_text += (
+                f"🎯 **Motivo do Update:** {parsed.reason_for_update_choice}\n"
+            )
+
+        summary_text += "\n⏳ Iniciando resolução de links e download..."
         await status_msg.edit_text(summary_text, parse_mode="Markdown")
+
+        # Prioridade de servidores para download:
+        #   0 = Akirabox (preferido: rápido, links diretos estáveis)
+        #   50 = Outros servidores diretos (downloadgameps3, vikingfile, etc.)
+        #   99 = 1fichier (última opção: limite de velocidade, requer aguardar)
+        _SERVER_PRIORITY = {
+            "akirabox": 0,
+            "1fichier": 99,
+        }
+
+        def _server_priority(url: str) -> int:
+            url_l = url.lower()
+            for name, prio in _SERVER_PRIORITY.items():
+                if name in url_l:
+                    return prio
+            return 50
+
+        def _is_valid_http_url(url: str) -> bool:
+            """Aceita apenas URLs http(s) reais; ignora texto sem link ou placeholders."""
+            if not url or not isinstance(url, str):
+                return False
+            u = url.strip()
+            return u.startswith("http://") or u.startswith("https://")
+
+        def _server_name(url: str) -> str:
+            """Retorna o nome amigável do servidor de download a partir da URL."""
+            u = url.lower()
+            if "akirabox" in u:
+                return "Akirabox"
+            if "1fichier" in u:
+                return "1fichier"
+            if "vikingfile" in u:
+                return "VikingFile"
+            if "downloadgameps3" in u:
+                return "DownloadGamePS3"
+            if "mediafire" in u:
+                return "MediaFire"
+            if "mega.nz" in u:
+                return "MEGA"
+            if "uptobox" in u:
+                return "Uptobox"
+            return "outro servidor"
+
+        def _extrair_links_da_pagina(candidate_pages: list[dict]) -> list[tuple[str, str]]:
+            """
+            Extrai links de download de TODOS os servidores da página bruta (raw_html),
+            não apenas os que a LLM retornou. Serve como fallback quando o Akirabox falha.
+            Retorna lista de (nome_item, url).
+            """
+            import re as _re
+
+            DOWNLOAD_DOMAINS = (
+                "mediafire.com", "1fichier.com", "vikingfile.com",
+                "downloadgameps3.net", "mega.nz", "uptobox.com",
+            )
+
+            links_existentes = set()
+            links_extra: list[tuple[str, str]] = []
+
+            # Procura em todas as páginas candidatas pelo raw_html
+            for page in candidate_pages:
+                raw_html = page.get("raw_html", "") or ""
+                # Encontra todos os links http(s) dos domínios de download conhecidos
+                for match in _re.finditer(
+                    r'https?://(?:www\.)?(?:mediafire|1fichier|vikingfile|downloadgameps3|mega\.nz|uptobox)\.[a-z0-9./?=&_-]+',
+                    raw_html,
+                ):
+                    url = match.group(0)
+                    # Limpa parâmetros de rastreamento comuns no final
+                    url = url.split('&')[0] if '&' in url else url
+                    if url not in links_existentes:
+                        links_existentes.add(url)
+                        server = _server_name(url)
+                        links_extra.append((f"Espelho [{server}]", url))
+
+            return links_extra
 
         # Prepara a lista de itens para baixar: (nome, url)
         download_queue = []
-        if parsed.game_base_url:
+        if parsed.game_base_url and _is_valid_http_url(parsed.game_base_url):
             download_queue.append(("Jogo Base", parsed.game_base_url))
-        if parsed.update_url:
+        if parsed.update_url and _is_valid_http_url(parsed.update_url):
             update_label = parsed.update_title or "Update"
             download_queue.append((update_label, parsed.update_url))
         for idx, dlc_url in enumerate(parsed.dlc_urls, start=1):
-            download_queue.append((f"DLC {idx}", dlc_url))
+            if _is_valid_http_url(dlc_url):
+                download_queue.append((f"DLC {idx}", dlc_url))
+
+        # Adiciona links espelho extraídos da página bruta (fallback quando Akirabox falha)
+        links_espelho = _extrair_links_da_pagina(candidate_pages)
+        for nome, url in links_espelho:
+            if _is_valid_http_url(url):
+                download_queue.append((nome, url))
 
         if not download_queue:
-            glog.log("A LLM não retornou nenhum link de download para esta versão.")
+            glog.log("A LLM não retornou nenhum link de download válido para esta versão.")
             finish_status = "SEM LINKS"
             await status_msg.edit_text("❌ Nenhum link de download pôde ser extraído para esta versão.")
             return
+
+        # Ordena por prioridade de servidor (Akirabox primeiro, 1file por último)
+        download_queue.sort(key=lambda item: _server_priority(item[1]))
 
         # Diretório exclusivo para este jogo no HDD
         safe_title = "".join(c for c in parsed.title if c.isalnum() or c in (" ", "_", "-")).strip()
@@ -195,48 +288,165 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         glog.log(f"Pasta de destino: {game_dir}")
 
         ordered_pkg_files = []
+        failed_items: list[str] = []
+        completed_items: list[str] = []
 
         # 4. Processa cada arquivo da fila
         for item_name, raw_url in download_queue:
-            glog.log(f"Processando item: {item_name}", section="download")
+            server = _server_name(raw_url)
+            glog.log(f"Processando item: {item_name} [{server}]", section="download")
             glog.log(f"URL original: {raw_url}", section="download")
 
-            progress_line = f"🔗 Resolvendo link do **{item_name}** via Zen Browser (Kitsune)..."
-            await status_msg.edit_text(f"{summary_text}\n\n{progress_line}", parse_mode="Markdown")
+            # Histórico de itens já concluídos
+            history = ""
+            if completed_items:
+                history = "\n".join(f"✓ Concluído: {c}" for c in completed_items) + "\n\n"
 
-            # Resolve link direto
-            direct_url = await resolver.resolve_download_url(raw_url)
-            glog.log(f"URL direta resolvida: {direct_url}", section="download")
+            # Evento de cancelamento para este download
+            cancel_event = asyncio.Event()
+            active_downloads[user.id] = cancel_event
 
-            # Callback de atualização do progresso no Telegram
-            async def on_progress(percent, speed, eta, downloaded, total):
-                text = (
-                    f"{summary_text}\n\n"
-                    f"⬇️ **Baixando {item_name}:**\n"
-                    f"📊 Progresso: `{percent}%` ({downloaded} / {total})\n"
-                    f"⚡ Velocidade: `{speed}` | ⏳ Restante: `{eta}`"
+            # Para servidores Akirabox, tentar até 2 links diferentes,
+            # cada um com até 5 tentativas. Para outros servidores, tentar
+            # a URL raw diretamente até 5 vezes.
+            downloaded_path = None
+            download_error = None
+            max_link_attempts = 2          # número de links diferentes a tentar
+            max_retries_per_link = 5       # tentativas por link (mesmo link)
+
+            direct_url = None
+            link_idx = 0
+
+            while link_idx < max_link_attempts and downloaded_path is None:
+                # Resolve um link direto (novo a cada iteração do while)
+                if link_idx == 0 or downloaded_path is None:
+                    try:
+                        direct_url = await resolver.resolve_download_url(raw_url)
+                    except Exception as e:
+                        download_error = f"resolução falhou: {e}"
+                        glog.log(
+                            f"Falha ao resolver link do {item_name} (link {link_idx + 1}): {e}",
+                            section="download", level="ERROR",
+                        )
+                        link_idx += 1
+                        continue
+
+                glog.log(
+                    f"URL direta resolvida (link {link_idx + 1}): {direct_url}",
+                    section="download",
                 )
-                try:
-                    await status_msg.edit_text(text, parse_mode="Markdown")
-                except Exception:
-                    pass
 
-            downloaded_path = await downloader.download_file(
-                url=direct_url,
-                output_dir=game_dir,
-                progress_callback=on_progress
-            )
+                # Tenta baixar o mesmo link até max_retries_per_link vezes
+                link_ok = False
+                for attempt in range(1, max_retries_per_link + 1):
+                    # Verifica se o usuário cancelou
+                    if cancel_event.is_set():
+                        download_error = "cancelado pelo usuário"
+                        glog.log(
+                            f"Download de {item_name} cancelado pelo usuário",
+                            section="download",
+                        )
+                        break
+
+                    if attempt > 1:
+                        glog.log(
+                            f"Nova tentativa {attempt}/{max_retries_per_link} para {item_name} "
+                            f"(mesmo link, nova requisição aria2c)...",
+                            section="download",
+                        )
+                        await asyncio.sleep(3)
+
+                    # Callback de atualização do progresso no Telegram
+                    async def on_progress(percent, speed, eta, downloaded, total):
+                        text = (
+                            f"{summary_text}\n\n"
+                            f"{history}"
+                            f"⬇️ **Baixando {item_name}** [{server}] (link {link_idx + 1}):\n"
+                            f"📊 Progresso: `{percent}%` ({downloaded} / {total})\n"
+                            f"⚡ Velocidade: `{speed}` | ⏳ Restante: `{eta}`"
+                        )
+                        keyboard = [
+                            [InlineKeyboardButton(
+                                "❌ Cancelar download",
+                                callback_data=f"cancel_download_{user.id}"
+                            )]
+                        ]
+                        reply_markup = InlineKeyboardMarkup(keyboard)
+                        try:
+                            await status_msg.edit_text(
+                                text, parse_mode="Markdown", reply_markup=reply_markup
+                            )
+                        except Exception as e:
+                            logger.warning(
+                                f"Falha ao editar mensagem com botão cancelar: {e}"
+                            )
+
+                    try:
+                        downloaded_path = await downloader.download_file(
+                            url=direct_url,
+                            output_dir=game_dir,
+                            progress_callback=on_progress,
+                            cancel_event=cancel_event,
+                        )
+                        download_error = None
+                        link_ok = True
+                        break  # Sucesso com este link
+                    except asyncio.CancelledError:
+                        download_error = "cancelado pelo usuário"
+                        glog.log(
+                            f"Download de {item_name} cancelado pelo usuário",
+                            section="download",
+                        )
+                        break
+                    except Exception as e:
+                        download_error = str(e)
+                        glog.log(
+                            f"Falha no download do {item_name} "
+                            f"(link {link_idx + 1}, tentativa {attempt}/{max_retries_per_link}): {e}",
+                            section="download", level="WARNING",
+                        )
+
+                if link_ok:
+                    break  # Sai do while de links diferentes
+
+                # Se chegou aqui, falhou com este link. Tenta o próximo link.
+                link_idx += 1
+
+            # Remove o evento de cancelamento ao terminar
+            active_downloads.pop(user.id, None)
+
+            if download_error is not None:
+                failed_items.append(f"{item_name} (download falhou após {max_link_attempts} links x {max_retries_per_link} tentativas: {download_error})")
+                continue
+
             size_mb = downloaded_path.stat().st_size / (2**20) if downloaded_path.exists() else 0
             glog.log(f"Download concluído: {downloaded_path} ({size_mb:.1f} MB)", section="download")
+            completed_items.append(f"{item_name} [{server}]")
 
             # Extração e limpeza de RARs se necessário
             await status_msg.edit_text(
-                f"{summary_text}\n\n📦 Processando/extraindo **{item_name}**...",
+                f"{summary_text}\n\n{history}📦 Processando/extraindo **{item_name}** [{server}]...",
                 parse_mode="Markdown"
             )
             pkgs = await extractor.extract_and_cleanup(downloaded_path, parsed.archive_password)
             ordered_pkg_files.extend(pkgs)
             glog.log(f"PKGs prontos ({item_name}): {[p.name for p in pkgs]}", section="extração")
+
+        # Relatório de itens que falharam
+        if failed_items:
+            glog.log(f"Itens que falharam: {failed_items}", section="download", level="WARN")
+
+        if not ordered_pkg_files:
+            glog.log("Nenhum arquivo pôde ser baixado.", section="download", level="ERROR")
+            failed_detail = "\n".join(f"• {item}" for item in failed_items)
+            await status_msg.edit_text(
+                f"{summary_text}\n\n❌ **Não foi possível baixar nenhum arquivo.**\n"
+                f"Motivos:\n{failed_detail}\n\n"
+                f"Tente novamente mais tarde ou escolha outro jogo.",
+                parse_mode="Markdown"
+            )
+            finish_status = "FALHOU_DOWNLOAD"
+            return
 
         # 5. Instalação no PS4
         glog.section("5. Instalação no PS4")
@@ -329,6 +539,25 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
     await query.answer()
 
     data = query.data
+    logger.info(f"Callback recebido: {data} de user {query.from_user.id if query.from_user else 'desconhecido'}")
+
+    # Cancelar download em andamento
+    if data.startswith("cancel_download_"):
+        user_id = int(data.split("_")[2])
+        cancel_event = active_downloads.get(user_id)
+        if cancel_event:
+            cancel_event.set()
+            await query.edit_message_text(
+                "⏹️ **Download cancelado pelo usuário.**\n\n"
+                "O processo de download foi interrompido. Você pode tentar novamente com outro jogo.",
+                parse_mode="Markdown"
+            )
+        else:
+            await query.edit_message_text(
+                "⚠️ Nenhum download ativo para cancelar."
+            )
+        return
+
     if data.startswith("install_"):
         user_id = int(data.split("_")[1])
         pending = pending_installations.get(user_id)
