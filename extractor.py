@@ -43,6 +43,7 @@ async def extract_and_cleanup(file_path: Path, password: Optional[str] = None) -
             str(file_path),
             str(extract_dir) + "/"
         ]
+        logger.info(f"Executando unrar: {' '.join(unrar_cmd)}")
         proc = await asyncio.create_subprocess_exec(*unrar_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         out, err = await proc.communicate()
         if proc.returncode == 0:
@@ -60,6 +61,7 @@ async def extract_and_cleanup(file_path: Path, password: Optional[str] = None) -
             "-y",
             str(file_path)
         ]
+        logger.info(f"Executando 7z: {' '.join(seven_zip_cmd)}")
         proc = await asyncio.create_subprocess_exec(*seven_zip_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         out, err = await proc.communicate()
         if proc.returncode == 0:

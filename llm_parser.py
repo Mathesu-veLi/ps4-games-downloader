@@ -1,11 +1,13 @@
 import json
 import re
+import time
 import logging
 from abc import ABC, abstractmethod
 from typing import List, Optional, Type, Union
 from pydantic import BaseModel, Field
 
 import config
+from logger_utils import log_llm_exchange
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +185,8 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
     e selecionando a postagem e versão vencedora.
     """
     provider = get_provider()
+    provider_name = config.LLM_PROVIDER
+    model_name = getattr(provider, "model", config.LLM_MODEL)
 
     formatted_candidates = []
     for idx, page in enumerate(candidate_pages, start=1):
@@ -202,9 +206,27 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
         candidates_content=candidates_content
     )
 
+    logger.info(
+        f"Comparando {len(candidate_pages)} postagens com {provider_name}/{model_name} "
+        f"(prompt de {len(prompt)} caracteres)..."
+    )
+
+    started_at = time.monotonic()
     raw_response = provider.generate_json(prompt)
+    duration_ms = (time.monotonic() - started_at) * 1000
+
+    logger.info(
+        f"Resposta da LLM recebida em {duration_ms:.0f} ms "
+        f"({len(raw_response)} caracteres)."
+    )
+    log_llm_exchange(provider_name, model_name, prompt, raw_response, duration_ms)
+
     clean_json_str = _clean_json_response(raw_response)
-    data = json.loads(clean_json_str)
+    try:
+        data = json.loads(clean_json_str)
+    except json.JSONDecodeError as e:
+        logger.error(f"JSON inválido retornado pela LLM: {e}\nResposta bruta:\n{raw_response}")
+        raise
 
     return SelectedGameRelease(**data)
 

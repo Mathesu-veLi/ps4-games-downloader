@@ -44,6 +44,7 @@ async def download_file(
     cmd.append(url)
 
     logger.info(f"Iniciando download aria2c no diretório: {target_dir}")
+    logger.info(f"Comando aria2c: {' '.join(cmd)}")
     process = await asyncio.create_subprocess_exec(
         *cmd,
         stdout=asyncio.subprocess.PIPE,
@@ -95,11 +96,14 @@ async def download_file(
         raise RuntimeError(f"O aria2c finalizou com código de erro {process.returncode}")
 
     if final_filename and Path(final_filename).exists():
-        return Path(final_filename)
+        result = Path(final_filename)
+        logger.info(f"Download concluído: {result.name} ({result.stat().st_size / (2**20):.1f} MB)")
+        return result
 
     # Se não foi extraído do log, procura o arquivo mais recente criado no target_dir
     files = sorted(target_dir.glob("*"), key=lambda f: f.stat().st_mtime, reverse=True)
     if files:
+        logger.info(f"Download concluído (arquivo inferido): {files[0].name}")
         return files[0]
 
     raise FileNotFoundError(f"Arquivo baixado não encontrado em {target_dir}")

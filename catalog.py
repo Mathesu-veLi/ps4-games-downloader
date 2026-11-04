@@ -29,6 +29,7 @@ async def _fetch_html_via_kitsune(url: str, selector: str = "body", wait_seconds
     """
     _ensure_kitsune()
     tab_id = None
+    logger.debug(f"Abrindo aba no Zen Browser via Kitsune: {url}")
     try:
         tab_res = tools.browser_tabs(action="new", url=url, wait=True, timeout=20000)
         if not tab_res.get("ok"):
@@ -48,6 +49,7 @@ async def _fetch_html_via_kitsune(url: str, selector: str = "body", wait_seconds
             res_body = tools.browser_html(selector="body", tab_id=tab_id)
             html = res_body.get("html", "")
 
+        logger.debug(f"HTML capturado de {url} ({len(html)} caracteres).")
         return html
     finally:
         if tab_id:
@@ -120,7 +122,12 @@ async def search_games(query: str, limit: int = 5) -> list[dict]:
         if len(filtered_results) >= limit:
             break
 
-    return filtered_results if filtered_results else raw_results[:limit]
+    final_results = filtered_results if filtered_results else raw_results[:limit]
+    logger.info(
+        f"Busca por '{query}' retornou {len(raw_results)} posts brutos e "
+        f"{len(final_results)} candidatos após filtro de relevância."
+    )
+    return final_results
 
 
 async def get_game_page_content(page_url: str) -> dict:
@@ -149,6 +156,10 @@ async def get_game_page_content(page_url: str) -> dict:
 
     post_body = soup.find(["div", "article"], class_=lambda c: c and any(k in c for k in ["post-body", "entry-content"]))
     content_html = str(post_body) if post_body else str(soup)
+    logger.info(
+        f"Página '{title}' processada: {len(content_html)} caracteres de conteúdo "
+        f"({len(html)} de HTML bruto)."
+    )
 
     return {
         "title": title,

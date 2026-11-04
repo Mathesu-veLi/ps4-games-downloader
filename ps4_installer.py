@@ -20,10 +20,13 @@ def is_ps4_online(host: Optional[str] = None, port: Optional[int] = None, timeou
     """
     target_host = host or PS4_IP
     target_port = port or PS4_PORT
-    
+
+    logger.debug(f"Verificando PS4 em {target_host}:{target_port}...")
+
     # Testa primeiro na porta do binloader/rpi
     try:
         with socket.create_connection((target_host, target_port), timeout=timeout):
+            logger.info(f"PS4 online em {target_host}:{target_port}.")
             return True
     except (socket.timeout, ConnectionRefusedError, OSError):
         pass
@@ -32,7 +35,12 @@ def is_ps4_online(host: Optional[str] = None, port: Optional[int] = None, timeou
     try:
         import subprocess
         res = subprocess.run(["ping", "-c", "1", "-W", "1", target_host], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return res.returncode == 0
+        online = res.returncode == 0
+        logger.info(
+            f"PS4 {'responde ao ping' if online else 'não responde'} "
+            f"(porta {target_port} indisponível)."
+        )
+        return online
     except Exception:
         return False
 
