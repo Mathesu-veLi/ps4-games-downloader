@@ -20,6 +20,7 @@ import resolver
 import downloader
 import extractor
 import ps4_installer
+from logger_utils import GameLogger
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO
@@ -96,15 +97,33 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not query:
         return
 
-    status_msg = await update.message.reply_text(f"🔍 Pesquisando `{query}` no catálogo...", parse_mode="Markdown")
+    user_info = f"{user.full_name} (ID: {user.id}"
+    if user.username:
+        user_info += f", @{user.username}"
+    user_info += ")"
+
+    glog = GameLogger(query, user_info=user_info)
+    finish_status = "EM ANDAMENTO"
+    finish_summary = None
+    status_msg = None
+
+    glog.log(f"Solicitação recebida de {user_info}: '{query}'")
 
     try:
+        status_msg = await update.message.reply_text(
+            f"🔍 Pesquisando `{query}` no catálogo...", parse_mode="Markdown"
+        )
+
         # 1. Pesquisa jogos
+        glog.section("1. Busca no catálogo")
         results = await catalog.search_games(query, limit=3)
         if not results:
+            glog.log(f"Nenhum jogo encontrado para '{query}'.")
+            finish_status = "SEM RESULTADOS"
             await status_msg.edit_text(f"❌ Nenhum jogo encontrado para a busca: `{query}`.", parse_mode="Markdown")
             return
 
+        glog.log_json("Resultados encontrados", results)
         titles_found = "\n".join(f"• {r['title']}" for r in results)
         await status_msg.edit_text(
             f"🔍 **{len(results)} candidatos encontrados:**\n{titles_found}\n\n🧠 Comparando edições, idiomas e patches com a LLM...",
@@ -112,10 +131,21 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
 
         # 2. Obtém conteúdo das páginas candidatas em paralelo
+        glog.section("2. Carregamento das páginas candidatas")
         candidate_pages = await asyncio.gather(*[catalog.get_game_page_content(r["url"]) for r in results])
+        for page in candidate_pages:
+            glog.log(
+                f"Página carregada: {page['title']} ({page['url']}) - "
+                f"{len(page.get('raw_html', ''))} caracteres de HTML"
+            )
 
         # 3. LLM analisa e compara as páginas para selecionar a melhor versão
+        glog.section("3. Análise e escolha da versão pela LLM")
         parsed = llm_parser.parse_game_candidates(candidate_pages, query)
+        glog.log_json("Versão vencedora retornada pela LLM", parsed)
+        glog.log(f"Resumo: {parsed.title} ({parsed.cusa} - {parsed.region}) | "
+                 f"Update: {parsed.update_title or 'nenhum'}")
+        finish_summary = f"{parsed.title} ({parsed.cusa})"
 
         audio_str = ", ".join(parsed.audio_languages) if parsed.audio_languages else "Não especificado"
         sub_str = ", ".join(parsed.subtitle_languages) if parsed.subtitle_languages else "Não especificado"
@@ -144,6 +174,8 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
             download_queue.append((f"DLC {idx}", dlc_url))
 
         if not download_queue:
+            glog.log("A LLM não retornou nenhum link de download para esta versão.")
+            finish_status = "SEM LINKS"
             await status_msg.edit_text("❌ Nenhum link de download pôde ser extraído para esta versão.")
             return
 
@@ -152,15 +184,26 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         game_dir = config.DOWNLOAD_DIR / safe_title
         game_dir.mkdir(parents=True, exist_ok=True)
 
+        glog.section("4. Resolução de links e downloads")
+        glog.log_json(
+            "Fila de downloads",
+            [{"item": item_name, "url": url} for item_name, url in download_queue],
+        )
+        glog.log(f"Pasta de destino: {game_dir}")
+
         ordered_pkg_files = []
 
         # 4. Processa cada arquivo da fila
         for item_name, raw_url in download_queue:
+            glog.log(f"Processando item: {item_name}", section="download")
+            glog.log(f"URL original: {raw_url}", section="download")
+
             progress_line = f"🔗 Resolvendo link do **{item_name}** via Zen Browser (Kitsune)..."
             await status_msg.edit_text(f"{summary_text}\n\n{progress_line}", parse_mode="Markdown")
 
             # Resolve link direto
             direct_url = await resolver.resolve_download_url(raw_url)
+            glog.log(f"URL direta resolvida: {direct_url}", section="download")
 
             # Callback de atualização do progresso no Telegram
             async def on_progress(percent, speed, eta, downloaded, total):
@@ -180,6 +223,8 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                 output_dir=game_dir,
                 progress_callback=on_progress
             )
+            size_mb = downloaded_path.stat().st_size / (2**20) if downloaded_path.exists() else 0
+            glog.log(f"Download concluído: {downloaded_path} ({size_mb:.1f} MB)", section="download")
 
             # Extração e limpeza de RARs se necessário
             await status_msg.edit_text(
@@ -188,17 +233,28 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
             )
             pkgs = await extractor.extract_and_cleanup(downloaded_path, parsed.archive_password)
             ordered_pkg_files.extend(pkgs)
+            glog.log(f"PKGs prontos ({item_name}): {[p.name for p in pkgs]}", section="extração")
 
         # 5. Instalação no PS4
+        glog.section("5. Instalação no PS4")
         await status_msg.edit_text(
             f"{summary_text}\n\n✅ Todos os arquivos foram baixados e extraídos!\n🕹️ Verificando conexão com o PS4...",
             parse_mode="Markdown"
         )
 
-        if not ps4_installer.is_ps4_online():
-            pending_installations[user.id] = ordered_pkg_files
+        ps4_online = ps4_installer.is_ps4_online()
+        glog.log(f"PS4 online: {ps4_online}")
+
+        if not ps4_online:
+            glog.log("PS4 offline. Instalação pendente; pacotes prontos no HDD.", section="ps4")
+            pending_installations[user.id] = {
+                "pkgs": ordered_pkg_files,
+                "game_title": parsed.title,
+                "log_path": str(glog.filepath),
+            }
             keyboard = [[InlineKeyboardButton("🎮 Já liguei o PS4, instalar agora!", callback_data=f"install_{user.id}")]]
             reply_markup = InlineKeyboardMarkup(keyboard)
+            finish_status = "AGUARDANDO PS4"
             await status_msg.edit_text(
                 f"{summary_text}\n\n"
                 f"⚠️ **O PS4 ({config.PS4_IP}) está desligado ou inacessível no momento.**\n\n"
@@ -210,27 +266,52 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
 
         # Se o PS4 já estiver ligado, inicia o envio
-        await run_ps4_installation(status_msg, ordered_pkg_files, parsed.title)
+        await run_ps4_installation(status_msg, ordered_pkg_files, parsed.title, glog=glog)
+        finish_status = "INSTALAÇÃO DISPARADA"
 
     except Exception as e:
+        finish_status = "FALHOU"
+        glog.log_error("bot", e)
         logger.exception("Erro durante processamento do jogo")
-        await status_msg.edit_text(f"❌ Ocorreu um erro: `{str(e)}`", parse_mode="Markdown")
+        if status_msg:
+            await status_msg.edit_text(f"❌ Ocorreu um erro: `{str(e)}`", parse_mode="Markdown")
+
+    finally:
+        glog.finish(status=finish_status, summary=finish_summary)
 
 
-async def run_ps4_installation(status_msg, pkgs: list[Path], game_title: str):
+async def run_ps4_installation(
+    status_msg,
+    pkgs: list[Path],
+    game_title: str,
+    glog: GameLogger | None = None,
+):
     """Envia todos os PKGs em ordem para o PS4."""
+    if glog:
+        glog.section(f"Envio dos PKGs para o PS4: {game_title}")
+        glog.log_json("Arquivos que serão enviados", [str(p) for p in pkgs], section="ps4")
+
     for idx, pkg in enumerate(pkgs, start=1):
+        if glog:
+            size_mb = pkg.stat().st_size / (2**20) if pkg.exists() else 0
+            glog.log(f"Enviando {idx}/{len(pkgs)}: {pkg.name} ({size_mb:.1f} MB)", section="ps4")
+
         await status_msg.edit_text(
             f"🚀 **Enviando para o PS4 ({idx}/{len(pkgs)}):**\n`{pkg.name}`\n\nAguarde...",
             parse_mode="Markdown"
         )
         success = await ps4_installer.send_pkg_to_ps4(pkg)
+        if glog:
+            glog.log(f"Resultado do envio de {pkg.name}: {'sucesso' if success else 'aviso/erro'}", section="ps4")
         if not success:
             await status_msg.edit_text(
                 f"⚠️ O DirectPackageInstaller retornou um aviso ao enviar `{pkg.name}`. Verifique a tela do PS4.",
                 parse_mode="Markdown"
             )
             await asyncio.sleep(2)
+
+    if glog:
+        glog.log(f"Todos os {len(pkgs)} PKGs foram transmitidos para o PS4.", section="ps4")
 
     await status_msg.edit_text(
         f"🎉 **Instalação disparada com sucesso!**\n\n"
@@ -247,20 +328,53 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
     data = query.data
     if data.startswith("install_"):
         user_id = int(data.split("_")[1])
-        pkgs = pending_installations.get(user_id)
+        pending = pending_installations.get(user_id)
+
+        if not pending:
+            await query.edit_message_text("Nenhuma instalação pendente encontrada.")
+            return
+
+        if isinstance(pending, dict):
+            pkgs = pending.get("pkgs") or []
+            game_title = pending.get("game_title") or "Jogo Selecionado"
+            log_path = pending.get("log_path")
+        else:
+            # Compatibilidade com instalações pendentes no formato antigo (lista).
+            pkgs = pending
+            game_title = "Jogo Selecionado"
+            log_path = None
 
         if not pkgs:
             await query.edit_message_text("Nenhuma instalação pendente encontrada.")
             return
 
-        if not ps4_installer.is_ps4_online():
-            await query.edit_message_text(
-                "❌ O PS4 continua inacessível na rede local. Verifique se o cabo/Wi-Fi está conectado e tente novamente."
-            )
-            return
+        user = query.from_user
+        user_info = f"{user.full_name} (ID: {user.id})" if user else "Telegram"
+        glog = (
+            GameLogger.resume(log_path, user_info=user_info)
+            if log_path
+            else GameLogger(f"instalacao-{game_title}", user_info=user_info)
+        )
+        finish_status = "FALHOU"
 
-        await run_ps4_installation(query.message, pkgs, "Jogo Selecionado")
-        pending_installations.pop(user_id, None)
+        try:
+            glog.log(f"Botão de instalação acionado por {user_info}.", section="callback")
+            if not ps4_installer.is_ps4_online():
+                glog.log("PS4 continua inacessível; instalação não iniciada.", section="callback")
+                finish_status = "PS4 OFFLINE"
+                await query.edit_message_text(
+                    "❌ O PS4 continua inacessível na rede local. Verifique se o cabo/Wi-Fi está conectado e tente novamente."
+                )
+                return
+
+            await run_ps4_installation(query.message, pkgs, game_title, glog=glog)
+            pending_installations.pop(user_id, None)
+            finish_status = "INSTALAÇÃO DISPARADA"
+        except Exception as e:
+            glog.log_error("callback-install", e)
+            raise
+        finally:
+            glog.finish(status=finish_status, summary=game_title)
 
 
 def main():
