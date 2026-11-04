@@ -3,6 +3,7 @@ import re
 import os
 import time
 import logging
+import subprocess
 from pathlib import Path
 from typing import Callable, Optional
 from config import DOWNLOAD_DIR, ARIA2C_MAX_CONNECTIONS, ARIA2C_SPLIT
@@ -178,9 +179,106 @@ async def download_file(
         )
 
     if last_error is not None:
-        raise last_error
+        # Fallback: tenta curl quando o aria2c esgotou todas as tentativas.
+        # O curl consegue baixar do Akirabox mesmo quando o aria2c recebe 403.
+        logger.warning(
+            f"Aria2c esgotou todas as {max_retries + 1} tentativas para {url}. "
+            f"Tentando fallback com curl..."
+        )
+        try:
+            return await _download_with_curl(
+                url=url,
+                output_dir=target_dir,
+                custom_filename=custom_filename,
+                cancel_event=cancel_event,
+            )
+        except Exception as curl_error:
+            logger.error(f"Curl fallback também falhou: {curl_error}")
+            raise last_error
 
     raise RuntimeError(f"Download não conseguiu produzir um arquivo válido para {url}")
+
+
+async def _download_with_curl(
+    url: str,
+    output_dir: Path,
+    custom_filename: Optional[str] = None,
+    cancel_event: Optional[asyncio.Event] = None,
+) -> Path:
+    """
+    Baixa um arquivo utilizando curl como fallback quando o aria2c falha.
+    O curl consegue baixar do Akirabox mesmo quando o aria2c recebe 403.
+    """
+    target_dir = output_dir or DOWNLOAD_DIR
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    output_path = target_dir / custom_filename if custom_filename else target_dir
+
+    cmd = [
+        "curl",
+        "-L",  # segue redirects
+        "-C", "-",  # continua download interrompido
+        "--connect-timeout", "30",
+        "--max-time", "86400",  # 24h máximo
+        "--retry", "3",
+        "--retry-delay", "10",
+        "-A", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "-e", "https://akirabox.com/",
+        "-o", str(output_path),
+        url,
+    ]
+
+    logger.info(f"Iniciando download curl (fallback) no diretório: {target_dir}")
+    logger.info(f"Comando curl: {' '.join(cmd[:6])} ... {url[:80]}...")
+
+    process = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT
+    )
+
+    while True:
+        if cancel_event is not None and cancel_event.is_set():
+            logger.warning(f"Cancelamento detectado para download curl de {url}")
+            try:
+                process.kill()
+            except Exception:
+                pass
+            await process.wait()
+            raise asyncio.CancelledError("Download cancelado pelo usuário")
+
+        try:
+            line = await asyncio.wait_for(process.stdout.readline(), timeout=1.0)
+        except asyncio.TimeoutError:
+            continue
+
+        if not line:
+            break
+
+        line_str = line.decode("utf-8", errors="replace").strip()
+        if not line_str:
+            continue
+
+        logger.debug(f"curl: {line_str}")
+
+    await process.wait()
+
+    if process.returncode != 0:
+        raise RuntimeError(f"O curl finalizou com código de erro {process.returncode}")
+
+    # Determina o arquivo baixado
+    if custom_filename:
+        result = output_path
+    else:
+        # curl com -o salva com o nome da URL; procura o arquivo mais recente
+        files = sorted(target_dir.glob("*"), key=lambda f: f.stat().st_mtime, reverse=True)
+        result = files[0] if files else None
+
+    if result and result.exists() and _is_valid_downloaded_file(result):
+        logger.info(f"Download curl concluído e validado: {result.name} ({result.stat().st_size / (2**20):.1f} MB)")
+        return result
+
+    raise RuntimeError(f"Download curl não produziu um arquivo válido para {url}")
 
 
 def _is_valid_downloaded_file(path: Path) -> bool:
