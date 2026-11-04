@@ -144,6 +144,9 @@ def main():
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         level=getattr(logging, config.LOG_LEVEL, logging.INFO),
     )
+    # Não registre URLs da API do Telegram, pois elas contêm o token do bot.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
 
     parser = argparse.ArgumentParser(description="PS4 Games Downloader & Installer")
     parser.add_argument("query", nargs="?", help="Nome do jogo para baixar via CLI")

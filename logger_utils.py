@@ -15,6 +15,13 @@ import config
 LOGS_DIR = Path(getattr(config, "LOGS_DIR", config.BASE_DIR / "logs"))
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
 
+# Evita que tokens de bots do Telegram vazem para os logs (ex.: URLs do httpx).
+_TELEGRAM_TOKEN_RE = re.compile(r"(bot\d+:)[A-Za-z0-9_-]+")
+
+
+def _redact_secrets(text: str) -> str:
+    return _TELEGRAM_TOKEN_RE.sub(r"\1***", text)
+
 # Logger ativo no contexto da task/solicitação atual. O ContextVar permite que
 # múltiplas requisições simultâneas no Telegram mantenham logs separados.
 _ACTIVE_LOGGER: ContextVar[Optional["GameLogger"]] = ContextVar(
@@ -221,6 +228,7 @@ class GameLogger:
     # Escrita
     # ------------------------------------------------------------------
     def _write(self, text: str) -> None:
+        text = _redact_secrets(text)
         with self._lock:
             if self._device_file.closed:
                 return
