@@ -20,6 +20,39 @@ Automação completa para solicitar jogos de PS4 via Telegram (ou CLI), buscar n
 
 ---
 
+## 📝 Logs de Execução
+
+Cada solicitação (via Telegram ou CLI) gera um arquivo de log próprio em `logs/`:
+
+```
+logs/Bloodborne-21-11-2026-19-37-12.log
+```
+
+O log reúne, em ordem cronológica:
+
+* Contexto do ambiente (console, firmware, LLM, rede, espaço livre no HDD);
+* Busca no catálogo e páginas candidatas carregadas;
+* Prompt completo enviado à LLM e resposta bruta recebida;
+* Versão, update e DLCs escolhidos, com as justificativas da IA;
+* URLs originais e links diretos resolvidos via Kitsune/Zen Browser;
+* Comandos executados (`aria2c`, `unrar`/`7z`, DirectPackageInstaller);
+* Tempo de download, extração e envio dos PKGs;
+* Stacktrace completo em caso de erro;
+* Resultado final e tempo total da solicitação.
+
+O diretório e o nível dos logs podem ser alterados no `.env`:
+
+```bash
+LOGS_DIR=logs
+LOG_LEVEL=INFO
+```
+
+Enquanto um `GameLogger` está ativo, todas as mensagens do módulo `logging` da
+aplicação são encaminhadas automaticamente para o log da solicitação, inclusive
+quando várias requisições rodam em paralelo no bot.
+
+---
+
 ## 🤖 Provedores de LLM Suportados (Totalmente Configurável)
 
 Você pode trocar de provedor apenas alterando as variáveis no `.env`:

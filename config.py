@@ -21,6 +21,13 @@ LLM_BASE_URL = os.getenv("LLM_BASE_URL", "")
 SITE_BASE_URL = os.getenv("SITE_BASE_URL", "https://dlpsgame.com").rstrip("/")
 DEFAULT_ARCHIVE_PASSWORD = os.getenv("DEFAULT_ARCHIVE_PASSWORD", "DLPSGAME.COM")
 
+# Logging
+_logs_dir_raw = os.getenv("LOGS_DIR", "logs")
+LOGS_DIR = Path(_logs_dir_raw)
+if not LOGS_DIR.is_absolute():
+    LOGS_DIR = BASE_DIR / LOGS_DIR
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
+
 # Storage & Paths
 DOWNLOAD_DIR = Path(os.getenv("DOWNLOAD_DIR", "/mnt/HDD/Downloads/PS4"))
 DIRECT_PACKAGE_INSTALLER_PATH = Path(
