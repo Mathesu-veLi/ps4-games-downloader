@@ -4,12 +4,87 @@ import time
 import logging
 from abc import ABC, abstractmethod
 from typing import List, Optional, Type, Union
+from bs4 import BeautifulSoup, NavigableString
 from pydantic import BaseModel, Field
 
 import config
 from logger_utils import log_llm_exchange
 
 logger = logging.getLogger(__name__)
+
+# Elementos que nunca aportam dados úteis para a escolha da versão do jogo.
+_DROP_TAGS = (
+    "script", "style", "noscript", "iframe", "svg", "button", "ins", "figure",
+    "form", "input", "select", "textarea",
+)
+# Classes/IDs que indicam blocos de comentário, rede social, sidebar, pub, navegação.
+_DROP_CLASS_HINTS = (
+    "wpdiscuz", "comment", "comments", "reply", "share", "social", "sidebar",
+    "advert", "adsbygoogle", "breadcrumb", "author-box", "post-navigation",
+    "related", "popular", "newsletter", "widget", "menu", "nav", "header",
+    "footer", "search", "tag", "category",
+)
+# Domínios de download que valem a pena manter como links explícitos.
+_DOWNLOAD_DOMAINS = (
+    "akirabox.com", "akirabox.to", "1fichier.com", "vikingfile.com",
+    "downloadgameps3.net", "mediafire.com", "mega.nz", "uptobox.com",
+)
+
+
+def compact_html_for_llm(html: str, max_chars: int = 12000) -> str:
+    """
+    Reduz o HTML da página do jogo ao essencial para a LLM escolher a versão:
+    - Remove scripts, estilos, iframes, botões, formulários, figuras.
+    - Remove blocos de comentário, redes sociais, sidebar, publicidade, navegação.
+    - Converte links de download conhecidos em "label <url>"; remove o restante.
+    - Extrai apenas texto visível (títulos, parágrafos, itens de lista, tabelas).
+    - Trunca para max_chars, preservando as informações mais relevantes.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+
+    for tag in soup.find_all(_DROP_TAGS):
+        tag.decompose()
+
+    for tag in soup.find_all(
+        attrs={
+            "class": lambda c: c
+            and any(h in " ".join(c).lower() for h in _DROP_CLASS_HINTS)
+        }
+    ):
+        tag.decompose()
+    for tag in soup.find_all(
+        id=lambda i: i and any(h in i.lower() for h in _DROP_CLASS_HINTS)
+    ):
+        tag.decompose()
+
+    # Simplifica links: mantém apenas domínios de download, com URL explícita.
+    for a in soup.find_all("a", href=True):
+        href = a["href"].strip()
+        label = " ".join(a.get_text(" ", strip=True).split())
+        is_download = href.startswith("http") and any(
+            d in href for d in _DOWNLOAD_DOMAINS
+        )
+        if is_download and label:
+            a.replace_with(NavigableString(f"{label} <{href}>"))
+        elif is_download and not label:
+            a.replace_with(NavigableString(f"<{href}>"))
+        else:
+            a.replace_with(NavigableString(label))
+
+    parts: List[str] = []
+    seen: set[str] = set()
+    for el in soup.find_all(["h1", "h2", "h3", "h4", "p", "li", "td", "th"]):
+        text = " ".join(el.get_text(" ", strip=True).split())
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        parts.append(text)
+
+    body = "\n".join(parts)
+    if len(body) > max_chars:
+        body = body[:max_chars] + "\n[...conteúdo truncado...]"
+
+    return body.strip()
 
 
 class SelectedGameRelease(BaseModel):
@@ -20,7 +95,7 @@ class SelectedGameRelease(BaseModel):
     has_portuguese_subtitles: bool = Field(description="Se possui legendas em português")
     audio_languages: List[str] = Field(description="Lista de idiomas de áudio disponíveis")
     subtitle_languages: List[str] = Field(description="Lista de idiomas de legenda disponíveis")
-    reason_for_choice: str = Field(description="Explicação detalhada do porquê essa postagem e versão venceram as outras candidatas")
+    reason_for_choice: Optional[str] = Field(default=None, description="Explicação do porquê essa postagem venceu (preencher só quando há múltiplas versões semelhantes do mesmo jogo para comparar)")
     archive_password: str = Field(description="Senha para descompactar os arquivos encontrada na página (ou DLPSGAME.COM)")
     game_base_url: Optional[str] = Field(description="Link de download do jogo base (Akirabox preferencial)")
     update_title: Optional[str] = Field(description="Nome do update selecionado (ex: Update 1.09 + Free Cam + 30fps frame pacing fix)")
@@ -67,7 +142,7 @@ RESPONDA OBRIGATORIAMENTE EM FORMATO JSON ESTRUTURADO COM O SEGUINTE ESQUEMA:
   "has_portuguese_subtitles": boolean,
   "audio_languages": ["string"],
   "subtitle_languages": ["string"],
-  "reason_for_choice": "string",
+  "reason_for_choice": "string ou null",
   "archive_password": "string",
   "game_base_url": "string ou null",
   "update_title": "string ou null",
@@ -75,6 +150,10 @@ RESPONDA OBRIGATORIAMENTE EM FORMATO JSON ESTRUTURADO COM O SEGUINTE ESQUEMA:
   "update_url": "string ou null",
   "dlc_urls": ["string"]
 }}
+
+{choice_instruction}
+
+{update_instruction}
 
 CONTEÚDO DAS POSTAGENS CANDIDATAS:
 {candidates_content}
@@ -139,10 +218,10 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         return response.choices[0].message.content
 
 
-def get_provider() -> BaseLLMProvider:
+def get_provider(model_override: Optional[str] = None) -> BaseLLMProvider:
     provider = config.LLM_PROVIDER
     api_key = config.LLM_API_KEY
-    model = config.LLM_MODEL
+    model = model_override or config.LLM_MODEL
     base_url = config.LLM_BASE_URL
 
     logger.info(f"Inicializando provedor LLM: {provider} (modelo: {model})")
@@ -151,6 +230,13 @@ def get_provider() -> BaseLLMProvider:
         if not api_key:
             raise ValueError("LLM_API_KEY / GEMINI_API_KEY não configurada no .env para o provedor Gemini!")
         return GeminiProvider(api_key=api_key, model=model)
+
+    elif provider == "kilo":
+        if not api_key:
+            raise ValueError("KILO_API_KEY / LLM_API_KEY não configurada no .env para o provedor Kilo!")
+        kilo_url = base_url or "https://ai-gateway.kilo.ai/api/v1"
+        kilo_model = model if model != "gemini-2.5-flash" else "particle-ai/particle-1:free"
+        return OpenAICompatibleProvider(api_key=api_key, model=kilo_model, base_url=kilo_url)
 
     elif provider == "groq":
         groq_url = base_url or "https://api.groq.com/openai/v1"
@@ -184,18 +270,43 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
     avaliando títulos, edições, suporte a idiomas (voz PT-BR > legenda PT-BR)
     e selecionando a postagem e versão vencedora.
     """
-    provider = get_provider()
     provider_name = config.LLM_PROVIDER
-    model_name = getattr(provider, "model", config.LLM_MODEL)
 
     formatted_candidates = []
     for idx, page in enumerate(candidate_pages, start=1):
+        compact_html = compact_html_for_llm(page["content_html"])
+        logger.info(
+            f"Candidato {idx}: {page['title']} -> HTML {len(page['content_html'])} "
+            f"caracteres compactado para {len(compact_html)}"
+        )
         formatted_candidates.append(
             f"=== POSTAGEM CANDIDATA {idx}: {page['title']} (URL: {page['url']}) ===\n"
-            f"{page['content_html']}\n"
+            f"{compact_html}\n"
         )
 
     candidates_content = "\n\n".join(formatted_candidates)
+
+    # Instruções condicionais para economizar tokens:
+    # - reason_for_choice só é necessário quando há múltiplas versões semelhantes
+    # - reason_for_update_choice só é necessário para updates modificados/customizados
+    if len(candidate_pages) > 1:
+        choice_instruction = (
+            'IMPORTANTE: Como há MÚLTIPLAS postagens para o mesmo jogo, '
+            'preencha "reason_for_choice" explicando por que esta versão venceu as outras. '
+            'Se houver apenas UMA postagem relevante, deixe "reason_for_choice" como null.'
+        )
+    else:
+        choice_instruction = (
+            'IMPORTANTE: Como há apenas UMA postagem candidata, '
+            'deixe "reason_for_choice" como null (não há comparação a fazer).'
+        )
+
+    update_instruction = (
+        'IMPORTANTE: Se o update escolhido for uma versão modificada/customizada '
+        '(ex: frame pacing fix, 60fps mod, debug menu), preencha '
+        '"reason_for_update_choice" explicando o motivo. '
+        'Se for o update oficial padrão, deixe "reason_for_update_choice" como null.'
+    )
 
     prompt = PROMPT_TEMPLATE.format(
         query=query,
@@ -203,32 +314,56 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
         ps4_firmware=config.PS4_FIRMWARE,
         ps4_hen_version=config.PS4_HEN_VERSION,
         default_password=config.DEFAULT_ARCHIVE_PASSWORD,
-        candidates_content=candidates_content
+        candidates_content=candidates_content,
+        choice_instruction=choice_instruction,
+        update_instruction=update_instruction,
     )
+
+    # Monta a lista de modelos mantendo a ordem e removendo duplicatas.
+    models_to_try = []
+    for model_name in [config.LLM_MODEL] + config.LLM_FALLBACK_MODELS:
+        if model_name and model_name not in models_to_try:
+            models_to_try.append(model_name)
 
     logger.info(
-        f"Comparando {len(candidate_pages)} postagens com {provider_name}/{model_name} "
-        f"(prompt de {len(prompt)} caracteres)..."
+        f"Comparando {len(candidate_pages)} postagens com {provider_name} "
+        f"(prompt de {len(prompt)} caracteres). Modelos: {', '.join(models_to_try)}"
     )
 
-    started_at = time.monotonic()
-    raw_response = provider.generate_json(prompt)
-    duration_ms = (time.monotonic() - started_at) * 1000
+    last_error: Optional[Exception] = None
 
-    logger.info(
-        f"Resposta da LLM recebida em {duration_ms:.0f} ms "
-        f"({len(raw_response)} caracteres)."
-    )
-    log_llm_exchange(provider_name, model_name, prompt, raw_response, duration_ms)
+    for attempt, model_name in enumerate(models_to_try, start=1):
+        try:
+            provider = get_provider(model_name)
+            actual_model = getattr(provider, "model", model_name)
 
-    clean_json_str = _clean_json_response(raw_response)
-    try:
-        data = json.loads(clean_json_str)
-    except json.JSONDecodeError as e:
-        logger.error(f"JSON inválido retornado pela LLM: {e}\nResposta bruta:\n{raw_response}")
-        raise
+            logger.info(
+                f"Tentativa {attempt}/{len(models_to_try)}: {provider_name}/{actual_model}..."
+            )
 
-    return SelectedGameRelease(**data)
+            started_at = time.monotonic()
+            raw_response = provider.generate_json(prompt)
+            duration_ms = (time.monotonic() - started_at) * 1000
+
+            logger.info(
+                f"Resposta de {actual_model} recebida em {duration_ms:.0f} ms "
+                f"({len(raw_response)} caracteres)."
+            )
+            log_llm_exchange(provider_name, actual_model, prompt, raw_response, duration_ms)
+
+            clean_json_str = _clean_json_response(raw_response)
+            data = json.loads(clean_json_str)
+            return SelectedGameRelease(**data)
+
+        except Exception as e:
+            last_error = e
+            logger.error(f"Modelo '{model_name}' falhou: {e}")
+            if attempt < len(models_to_try):
+                logger.warning("Tentando o próximo modelo de fallback...")
+
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError("Nenhum modelo LLM configurado para análise.")
 
 
 def parse_game_page(html_content: str, query: str) -> SelectedGameRelease:
