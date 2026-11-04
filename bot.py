@@ -383,11 +383,14 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                             )
 
                     try:
+                        # 1fichier requer curl (aria2c recebe 410/Gone)
+                        use_curl = "1fichier" in direct_url.lower()
                         downloaded_path = await downloader.download_file(
                             url=direct_url,
                             output_dir=game_dir,
                             progress_callback=on_progress,
                             cancel_event=cancel_event,
+                            use_curl=use_curl,
                         )
                         download_error = None
                         link_ok = True

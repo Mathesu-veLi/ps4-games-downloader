@@ -23,9 +23,10 @@ async def download_file(
     cancel_event: Optional[asyncio.Event] = None,
     connections: Optional[int] = None,
     split: Optional[int] = None,
+    use_curl: bool = False,
 ) -> Path:
     """
-    Baixa um arquivo utilizando aria2c em múltiplos segmentos de alta velocidade.
+    Baixa um arquivo utilizando aria2c (ou curl quando use_curl=True) em múltiplos segmentos.
     Notifica o progresso através de progress_callback(percent, speed, eta, downloaded, total).
     Retorna o Path do arquivo baixado.
     Se cancel_event for fornecido e for setado, o download é interrompido.
@@ -33,6 +34,15 @@ async def download_file(
     """
     target_dir = output_dir or DOWNLOAD_DIR
     target_dir.mkdir(parents=True, exist_ok=True)
+
+    # Usa curl para links do 1fichier (aria2c recebe 410/Gone nesse servidor)
+    if use_curl or "1fichier" in url.lower():
+        return await _download_with_curl(
+            url=url,
+            output_dir=target_dir,
+            custom_filename=custom_filename,
+            cancel_event=cancel_event,
+        )
 
     # Usa valores do config se não forem sobrescritos
     max_conn = connections if connections is not None else ARIA2C_MAX_CONNECTIONS
