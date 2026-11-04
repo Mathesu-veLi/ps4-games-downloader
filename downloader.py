@@ -17,11 +17,15 @@ async def download_file(
     output_dir: Optional[Path] = None,
     custom_filename: Optional[str] = None,
     progress_callback: Optional[Callable[[int, str, str, str, str], asyncio.Future | None]] = None,
+    max_retries: int = 2,
+    retry_delay: float = 5.0,
+    cancel_event: Optional[asyncio.Event] = None,
 ) -> Path:
     """
     Baixa um arquivo utilizando aria2c em múltiplos segmentos de alta velocidade.
     Notifica o progresso através de progress_callback(percent, speed, eta, downloaded, total).
     Retorna o Path do arquivo baixado.
+    Se cancel_event for fornecido e for setado, o download é interrompido.
     """
     target_dir = output_dir or DOWNLOAD_DIR
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -43,67 +47,146 @@ async def download_file(
 
     cmd.append(url)
 
-    logger.info(f"Iniciando download aria2c no diretório: {target_dir}")
-    logger.info(f"Comando aria2c: {' '.join(cmd)}")
-    process = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT
-    )
+    last_error: Optional[Exception] = None
 
-    last_update_time = 0
-    final_filename = custom_filename
+    for attempt in range(1, max_retries + 2):
+        if attempt > 1:
+            logger.warning(
+                f"Tentativa {attempt}/{max_retries + 1} para {url} (erro anterior: {last_error})"
+            )
+            await asyncio.sleep(retry_delay)
 
-    while True:
-        line = await process.stdout.readline()
-        if not line:
-            break
+        logger.info(f"Iniciando download aria2c (tentativa {attempt}) no diretório: {target_dir}")
+        logger.info(f"Comando aria2c: {' '.join(cmd)}")
+        process = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT
+        )
 
-        line_str = line.decode("utf-8", errors="replace").strip()
-        if not line_str:
-            continue
+        last_update_time = 0
+        final_filename = custom_filename
 
-        # Detecta arquivo de destino pelo log de NOTICE do aria2c
-        # Ex: "11/21 18:51:40 [NOTICE] Download completo: /mnt/HDD/Downloads/PS4/game.pkg"
-        if "[NOTICE] Download completo:" in line_str or "[NOTICE] Download complete:" in line_str:
-            parts = line_str.split(":", 2)
-            if len(parts) >= 3:
-                final_filename = parts[2].strip()
-
-        # Parse de progresso
-        match = PROGRESS_REGEX.search(line_str)
-        if match:
-            downloaded = match.group(1)
-            total = match.group(2)
-            percent = int(match.group(3))
-            speed = match.group(4)
-            eta = match.group(5) or "--"
-
-            current_time = time.monotonic()
-            # Throttle para não bombardear o Telegram (a cada 3 segundos ou quando 100%)
-            if progress_callback and (current_time - last_update_time >= 3.0 or percent == 100):
-                last_update_time = current_time
+        while True:
+            # Verifica se o cancelamento foi solicitado
+            if cancel_event is not None and cancel_event.is_set():
+                logger.warning(f"Cancelamento detectado para download de {url}")
                 try:
-                    cb_res = progress_callback(percent, speed, eta, downloaded, total)
-                    if asyncio.iscoroutine(cb_res):
-                        await cb_res
-                except Exception as e:
-                    logger.warning(f"Erro no callback de progresso: {e}")
+                    process.kill()
+                except Exception:
+                    pass
+                await process.wait()
+                raise asyncio.CancelledError("Download cancelado pelo usuário")
 
-    await process.wait()
+            try:
+                line = await asyncio.wait_for(process.stdout.readline(), timeout=1.0)
+            except asyncio.TimeoutError:
+                continue
 
-    if process.returncode != 0:
-        raise RuntimeError(f"O aria2c finalizou com código de erro {process.returncode}")
+            if not line:
+                break
 
-    if final_filename and Path(final_filename).exists():
-        result = Path(final_filename)
-        logger.info(f"Download concluído: {result.name} ({result.stat().st_size / (2**20):.1f} MB)")
-        return result
+            line_str = line.decode("utf-8", errors="replace").strip()
+            if not line_str:
+                continue
 
-    # Se não foi extraído do log, procura o arquivo mais recente criado no target_dir
-    files = sorted(target_dir.glob("*"), key=lambda f: f.stat().st_mtime, reverse=True)
-    if files:
-        logger.info(f"Download concluído (arquivo inferido): {files[0].name}")
-        return files[0]
+            # Detecta arquivo de destino pelo log de NOTICE do aria2c
+            # Ex: "11/21 18:51:40 [NOTICE] Download completo: /mnt/HDD/Downloads/PS4/game.pkg"
+            if "[NOTICE] Download completo:" in line_str or "[NOTICE] Download complete:" in line_str:
+                parts = line_str.split(":", 2)
+                if len(parts) >= 3:
+                    final_filename = parts[2].strip()
 
-    raise FileNotFoundError(f"Arquivo baixado não encontrado em {target_dir}")
+            # Parse de progresso
+            match = PROGRESS_REGEX.search(line_str)
+            if match:
+                downloaded = match.group(1)
+                total = match.group(2)
+                percent = int(match.group(3))
+                speed = match.group(4)
+                eta = match.group(5) or "--"
+
+                current_time = time.monotonic()
+                # Throttle para não bombardear o Telegram (a cada 3 segundos ou quando 100%)
+                if progress_callback and (current_time - last_update_time >= 3.0 or percent == 100):
+                    last_update_time = current_time
+                    try:
+                        cb_res = progress_callback(percent, speed, eta, downloaded, total)
+                        if asyncio.iscoroutine(cb_res):
+                            await cb_res
+                    except Exception as e:
+                        logger.warning(f"Erro no callback de progresso: {e}")
+
+        await process.wait()
+
+        if process.returncode == 0:
+            # Verifica se o arquivo baixado parece válido (não é HTML/index.html
+            # de servidores como 1fichier que retornam página de espera).
+            result_path: Optional[Path] = None
+            if final_filename and Path(final_filename).exists():
+                result_path = Path(final_filename)
+            else:
+                files = sorted(target_dir.glob("*"), key=lambda f: f.stat().st_mtime, reverse=True)
+                if files:
+                    result_path = files[0]
+
+            if result_path and _is_valid_downloaded_file(result_path):
+                logger.info(f"Download concluído e validado: {result_path.name} ({result_path.stat().st_size / (2**20):.1f} MB)")
+                last_error = None
+                break
+            else:
+                # Arquivo inválido (ex: index.html do 1fichier): trata como falha e tenta novamente.
+                last_error = RuntimeError(
+                    f"Arquivo baixado parece inválido (não é um pacote PKG): {result_path.name if result_path else 'desconhecido'}"
+                )
+                logger.warning(
+                    f"Download falhou (tentativa {attempt}): arquivo inválido para {url}"
+                )
+                # Remove o arquivo inválido para não confundir tentativas futuras
+                try:
+                    if result_path and result_path.exists():
+                        result_path.unlink()
+                except Exception:
+                    pass
+                continue
+
+        # Código 22 = HTTP 404 (arquivo não encontrado / link expirado)
+        # Código 403 = servidor rejeita (rate-limiting por muitas conexões)
+        # Código 8 = servidor remoto não suporta range / falha de conexão
+        last_error = RuntimeError(f"O aria2c finalizou com código de erro {process.returncode}")
+        logger.warning(
+            f"Download falhou (tentativa {attempt}): código {process.returncode} para {url}"
+        )
+
+    if last_error is not None:
+        raise last_error
+
+    raise RuntimeError(f"Download não conseguiu produzir um arquivo válido para {url}")
+
+
+def _is_valid_downloaded_file(path: Path) -> bool:
+    """
+    Verifica se o arquivo baixado parece ser um pacote válido (não é HTML de
+    página de espera/captcha, como o 1fichier costuma retornar).
+    """
+    try:
+        if not path.exists() or path.stat().st_size == 0:
+            return False
+
+        # Arquivos muito pequenos (menos de 1 KB) suspeitos
+        if path.stat().st_size < 1024:
+            return False
+
+        # Lê os primeiros bytes para detectar HTML
+        with open(path, "rb") as f:
+            header = f.read(8)
+        if header.startswith(b"<!DOCTYPE") or header.startswith(b"<html") or header.startswith(b"<HTML"):
+            return False
+
+        # Extensão suspeita
+        if path.suffix.lower() in (".html", ".htm"):
+            return False
+
+        return True
+    except Exception:
+        return False
