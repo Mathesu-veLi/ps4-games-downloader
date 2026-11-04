@@ -11,11 +11,19 @@ TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 _allowed_users_raw = os.getenv("TELEGRAM_ALLOWED_USERS", "")
 TELEGRAM_ALLOWED_USERS = [int(u.strip()) for u in _allowed_users_raw.split(",") if u.strip().isdigit()]
 
-# LLM Provider Settings (desacoplado: gemini, groq, openrouter, ollama, deepseek, custom)
+# LLM Provider Settings (desacoplado: gemini, kilo, groq, openrouter, ollama, deepseek, custom)
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini").lower()
+KILO_API_KEY = os.getenv("KILO_API_KEY", "")
 LLM_API_KEY = os.getenv("LLM_API_KEY") or os.getenv("GEMINI_API_KEY", "")
+if LLM_PROVIDER == "kilo" and KILO_API_KEY:
+    LLM_API_KEY = KILO_API_KEY
 LLM_MODEL = os.getenv("LLM_MODEL") or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "")
+LLM_FALLBACK_MODELS = [
+    model.strip()
+    for model in os.getenv("LLM_FALLBACK_MODELS", "").split(",")
+    if model.strip()
+]
 
 # Catalog / Site Settings
 SITE_BASE_URL = os.getenv("SITE_BASE_URL", "https://dlpsgame.com").rstrip("/")

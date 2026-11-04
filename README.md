@@ -1,34 +1,31 @@
 # 🎮 PS4 Games Downloader & Installer Bot
 
-Automação completa para solicitar jogos de PS4 via Telegram (ou CLI), buscar no seu catálogo de jogos, selecionar a melhor versão (priorizando idioma PT-BR e servidor Akirabox), resolver links de download pelo Zen Browser (via Kitsune), baixar para o HDD com `aria2c`, extrair arquivos compactados e instalar remotamente no PS4 com o `DirectPackageInstaller`.
+Automação completa para solicitar jogos de PS4 via Telegram (ou CLI), buscar no catálogo dlpsgame.com, selecionar a melhor versão (priorizando idioma PT-BR e servidor Akirabox), resolver links de download pelo navegador (via Kitsune), baixar para o HDD com `aria2c`, extrair arquivos compactados e instalar remotamente no PS4 com o `DirectPackageInstaller`.
 
 ---
-
 ## 🛠️ Como Funciona o Fluxo
 
 1. **Pedido**: Você envia o nome do jogo no Telegram (ex: `Bloodborne`).
-2. **Busca no Catálogo**: O bot pesquisa no seu site / dlpsgame e obtém os dados do jogo.
+2. **Busca no Catálogo**: O bot pesquisa no dlpsgame.com e obtém os dados do jogo.
 3. **Análise com LLM (Totalmente Desacoplada)**: A IA analisa as opções e seleciona automaticamente a versão ideal:
    * 1º Prioridade: Voz/Dublagem em Português.
    * 2º Prioridade: Legendas em Português (USA > EUR).
    * Servidor: Preferência absoluta para **Akirabox**.
    * Identifica links de Jogo Base, Update oficial e DLCs, além da senha dos arquivos.
-4. **Resolução de Link com Kitsune**: O bot abre uma aba em segundo plano no seu **Zen Browser** (via Kitsune MCP), onde os scripts do Akirabox geram a URL direta do CDN.
-5. **Download em Alta Velocidade**: O `aria2c` baixa os pacotes diretamente para o `/mnt/HDD/Downloads/PS4` (economizando o espaço do sistema).
-6. **Descompactação Inteligente**: Se vier em `.rar` (inclusive multi-partes) ou `.zip`, o bot extrai com a senha correta e remove os arquivos compactados para liberar disco.
+4. **Resolução de Link com Kitsune**: O bot abre uma aba em segundo plano no seu navegador preferido (via Kitsune MCP), onde os scripts do Akirabox geram a URL direta do CDN.
+5. **Download em Alta Velocidade**: O `aria2c` baixa os pacotes diretamente para a pasta configurada no `.env` (padrão: `/mnt/HDD/Downloads/PS4`, economizando o espaço do sistema).
+6. **Descompactação Inteligente**: Sevier em `.rar` (inclusive multi-partes) ou `.zip`, o bot extrai com a senha correta e remove os arquivos compactados para liberar disco.
 7. **Instalação no PS4**: O bot checa se o console está ligado e dispara a instalação sequencialmente (Base ➔ Update ➔ DLCs) através do `DirectPackageInstaller.Desktop`. Se o PS4 estiver desligado, ele notifica no Telegram e aguarda você ligá-lo com um botão interativo!
 
 ---
-
 ## 📝 Logs de Execução
 
 Cada solicitação (via Telegram ou CLI) gera um arquivo de log próprio em `logs/`:
-
 ```
 logs/Bloodborne-21-11-2026-19-37-12.log
 ```
 
-O log reúne, em ordem cronológica:
+O log reúme, em ordem cronológica:
 
 * Contexto do ambiente (console, firmware, LLM, rede, espaço livre no HDD);
 * Busca no catálogo e páginas candidatas carregadas;
@@ -47,10 +44,6 @@ LOGS_DIR=logs
 LOG_LEVEL=INFO
 ```
 
-Enquanto um `GameLogger` está ativo, todas as mensagens do módulo `logging` da
-aplicação são encaminhadas automaticamente para o log da solicitação, inclusive
-quando várias requisições rodam em paralelo no bot.
-
 ---
 
 ## 🤖 Provedores de LLM Suportados (Totalmente Configurável)
@@ -59,12 +52,20 @@ Você pode trocar de provedor apenas alterando as variáveis no `.env`:
 
 | Provedor | Custo / Plano | Configuração no `.env` |
 | :--- | :--- | :--- |
-| **Google Gemini** (Padrão) | Gratuito no AI Studio | `LLM_PROVIDER=gemini`<br>`LLM_API_KEY=sua_chave`<br>`LLM_MODEL=gemini-2.5-flash` |
+| **Google Gemini** (Padrão) | Gratuito no AI Studio | `LLM_PROVIDER=gemini`<br>`LLM_API_KEY=sua_chave`<br>`LLM_MODEL=gemini-3.8-flash` |
+| **Kilo AI Gateway** | Créditos ou modelos `:free` | `LLM_PROVIDER=kilo`<br>`KILO_API_KEY=sua_chave`<br>`LLM_MODEL=particle-ai/particle-1:free` |
 | **Groq Cloud** | Gratuito e Ultra Rápido | `LLM_PROVIDER=groq`<br>`LLM_API_KEY=sua_chave`<br>`LLM_MODEL=llama-3.3-70b-versatile` |
 | **OpenRouter** | Gratuito (modelos `:free`) | `LLM_PROVIDER=openrouter`<br>`LLM_API_KEY=sua_chave`<br>`LLM_MODEL=meta-llama/llama-3.3-70b-instruct:free` |
 | **Ollama** | 100% Local / Offline | `LLM_PROVIDER=ollama`<br>`LLM_MODEL=qwen2.5:latest` |
 | **DeepSeek** | Pago / Baixíssimo Custo | `LLM_PROVIDER=deepseek`<br>`LLM_API_KEY=sua_chave`<br>`LLM_MODEL=deepseek-chat` |
 | **Custom / vLLM** | Personalizado | `LLM_PROVIDER=custom`<br>`LLM_BASE_URL=http://localhost:8000/v1` |
+
+É possível configurar uma cadeia de fallback entre modelos do mesmo provedor:
+
+```bash
+LLM_MODEL=particle-ai/particle-1:free
+LLM_FALLBACK_MODELS=reflection/beam-free,kilo-auto/free
+```
 
 ---
 
@@ -72,17 +73,28 @@ Você pode trocar de provedor apenas alterando as variáveis no `.env`:
 
 ### 1. Pré-requisitos
 * `aria2c`, `unrar`, `7z` (instalados no sistema)
-* `Zen Browser` em execução com a extensão Kitsune
-* `DirectPackageInstaller.Desktop` em `~/Documentos/DirectPackageInstaller/`
+* **Navegador** em execução com a extensão Kitsune (funciona com qualquer navegador baseado em Firefox, ex: Zen Browser, Floorp, etc.)
+* `DirectPackageInstaller.Desktop` instalado na máquina
 
-### 2. Configurar o `.env`
+### 2. Caminho do DirectPackageInstaller
+O bot precisa saber onde está o executável `DirectPackageInstaller.Desktop`. Você pode configurar no `.env` a variável `DIRECT_PACKAGE_INSTALLER_PATH`.
+
+* **Instalação normal**: Caminho padrão costuma ser `~/Documentos/DirectPackageInstaller/DirectPackageInstaller.Desktop`
+* **Flatpak**: Se instalado via Flatpak, o caminho costuma ser algo como `/var/lib/flatpak/app/com.directpackageinstaller.Desktop/...` ou use `flatpak run com.directpackageinstaller.Desktop` como caminho
+
+Para encontrar o seu, rode:
+```bash
+find / -name "DirectPackageInstaller.Desktop" 2>/dev/null
+```
+
+### 3. Configurar o `.env`
 Edite o arquivo `/home/veli/Projects/ps4-games-downloader/.env`:
 ```bash
 cp .env.example .env
 nano .env
 ```
 
-### 3. Como Executar
+### 4. Como Executar
 
 #### Modo Bot do Telegram:
 ```bash
@@ -97,7 +109,6 @@ cd /home/veli/Projects/ps4-games-downloader
 ```
 
 ---
-
 ## ⚙️ Rodando como Serviço em Segundo Plano (Opcional)
 
 Se quiser que o bot inicie automaticamente com o computador, crie um serviço de usuário do systemd:
