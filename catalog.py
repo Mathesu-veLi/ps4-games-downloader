@@ -76,58 +76,118 @@ def _decode_secure_data_elements(soup: BeautifulSoup):
                 pass
 
 
+def _query_variations(query: str) -> list[str]:
+    """
+    Gera variações da consulta de busca para encontrar resultados mesmo quando
+    o usuário digita o nome de forma diferente (ex: "Spiderman", "Spider-Man",
+    "Spider man", "spiderman").
+    """
+    q = query.strip()
+    variations = {q}
+
+    # Remove hífens e espaços
+    variations.add(q.replace("-", "").replace(" ", ""))
+    variations.add(q.replace("-", " "))
+    variations.add(q.replace(" ", "-"))
+    variations.add(q.replace("-", " ").replace(" ", "-"))
+
+    # Remove artigos comuns no início
+    for article in ("the ", "o ", "a ", "os ", "as "):
+        if q.lower().startswith(article):
+            variations.add(q[len(article):].strip())
+
+    # Versão apenas alfanumérica (tira pontuação)
+    alnum = re.sub(r"[^a-z0-9]", "", q.lower())
+    if alnum:
+        variations.add(alnum)
+
+    # Filtra strings vazias e mantém ordem de preferência
+    ordered = [q] + [v for v in variations if v and v != q]
+    return ordered
+
+
 async def search_games(query: str, limit: int = 5) -> list[dict]:
     """
     Pesquisa jogos no site SEMPRE usando o Zen Browser via Kitsune MCP.
-    Filtra posts relevantes pelo termo digitado.
+    Filtra posts relevantes pelo termo digitado. Tenta variações do nome
+    quando a busca original não retorna resultados compatíveis.
     """
-    search_url = f"{SITE_BASE_URL}/?s={urllib.parse.quote_plus(query)}"
-    logger.info(f"Buscando jogos via Zen Browser (Kitsune): {search_url}")
+    # Tenta variações da consulta até encontrar resultados compatíveis com PS4.
+    for q in _query_variations(query):
+        search_url = f"{SITE_BASE_URL}/?s={urllib.parse.quote_plus(q)}"
+        logger.info(f"Buscando jogos via Zen Browser (Kitsune): {search_url}")
 
-    html = ""
-    try:
-        html = await _fetch_html_via_kitsune(search_url, selector="body", wait_seconds=1.5)
-    except Exception as e:
-        logger.warning(f"Kitsune indisponível para busca ({e}). Usando fallback httpx.")
-        async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=20.0) as client:
-            resp = await client.get(search_url)
-            html = resp.text
+        html = ""
+        try:
+            html = await _fetch_html_via_kitsune(search_url, selector="body", wait_seconds=1.5)
+        except Exception as e:
+            logger.warning(f"Kitsune indisponível para busca ({e}). Usando fallback httpx.")
+            async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=20.0) as client:
+                resp = await client.get(search_url)
+                html = resp.text
 
-    soup = BeautifulSoup(html, "html.parser")
-    raw_results = []
+        soup = BeautifulSoup(html, "html.parser")
+        raw_results = []
 
-    for heading in soup.find_all(["h1", "h2", "h3"], class_=lambda c: c and "post-title" in c):
-        a = heading.find("a")
-        if a and a.get("href"):
-            title = a.text.strip()
-            url = a["href"].strip()
-            if not any(r["url"] == url for r in raw_results):
-                raw_results.append({"title": title, "url": url})
-
-    if not raw_results:
-        for article in soup.find_all("article"):
-            a = article.find("a", href=True)
-            if a and a.text.strip():
+        for heading in soup.find_all(["h1", "h2", "h3"], class_=lambda c: c and "post-title" in c):
+            a = heading.find("a")
+            if a and a.get("href"):
+                title = a.text.strip()
                 url = a["href"].strip()
                 if not any(r["url"] == url for r in raw_results):
-                    raw_results.append({"title": a.text.strip(), "url": url})
+                    raw_results.append({"title": title, "url": url})
 
-    # Filtra por relevância: títulos que contenham palavras da busca
-    query_words = [w.lower() for w in re.split(r"\s+", query.strip()) if len(w) > 2]
-    filtered_results = []
-    for r in raw_results:
-        title_lower = r["title"].lower()
-        if any(w in title_lower for w in query_words) or not query_words:
-            filtered_results.append(r)
-        if len(filtered_results) >= limit:
-            break
+        if not raw_results:
+            for article in soup.find_all("article"):
+                a = article.find("a", href=True)
+                if a and a.text.strip():
+                    url = a["href"].strip()
+                    if not any(r["url"] == url for r in raw_results):
+                        raw_results.append({"title": a.text.strip(), "url": url})
 
-    final_results = filtered_results if filtered_results else raw_results[:limit]
-    logger.info(
-        f"Busca por '{query}' retornou {len(raw_results)} posts brutos e "
-        f"{len(final_results)} candidatos após filtro de relevância."
-    )
-    return final_results
+        # Filtra por relevância: títulos que contenham alguma palavra significativa da busca.
+        ignored_words = {"the", "and", "dos", "das", "para", "com", "game", "jogo"}
+        query_words = [
+            w.lower()
+            for w in re.split(r"[\s\-_:/]+", q.strip())
+            if len(w) > 2 and w.lower() not in ignored_words
+        ]
+
+        if not query_words:
+            continue
+
+        filtered_results = []
+        for r in raw_results:
+            title_lower = r["title"].lower()
+            if any(w in title_lower for w in query_words):
+                filtered_results.append(r)
+
+        # Prioriza posts PS4
+        ps4_results = []
+        generic_results = []
+        other_platforms = ("ps5", "ps3", "ps2", "xbox", "switch")
+        for r in filtered_results:
+            platform_text = f"{r['title']} {r['url']}".lower()
+            if "ps4" in platform_text:
+                ps4_results.append(r)
+            elif not any(platform in platform_text for platform in other_platforms):
+                generic_results.append(r)
+
+        final_results = (ps4_results + generic_results)[:limit]
+        if final_results:
+            logger.info(
+                f"Busca por '{query}' (usando '{q}') retornou {len(raw_results)} posts brutos, "
+                f"{len(filtered_results)} relevantes e {len(final_results)} compatíveis com PS4."
+            )
+            return final_results
+
+        logger.info(
+            f"Busca por '{q}' não retornou resultados compatíveis com PS4; tentando próxima variação..."
+        )
+
+    # Nenhuma variação encontrou resultados compatíveis.
+    logger.info(f"Busca por '{query}' não retornou resultados compatíveis com PS4 em nenhuma variação.")
+    return []
 
 
 async def get_game_page_content(page_url: str) -> dict:
