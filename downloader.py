@@ -1,6 +1,7 @@
 import asyncio
 import re
 import os
+import sys
 import time
 import logging
 import subprocess
@@ -11,6 +12,17 @@ from config import DOWNLOAD_DIR, ARIA2C_MAX_CONNECTIONS, ARIA2C_SPLIT
 logger = logging.getLogger(__name__)
 
 PROGRESS_REGEX = re.compile(r"\[#[a-f0-9]+\s+([^\s/]+)/([^\s(]+)\((\d+)%\)\s+.*?DL:([^\s]+)(?:\s+ETA:([^\s\]]+))?")
+
+# Integração com o engine do 1fichier-dl-cli (usa aria2c como backend)
+_FICHIER_ENGINE_PATH = os.path.expanduser("~/Projects/1fichier-dl-cli")
+if _FICHIER_ENGINE_PATH not in sys.path:
+    sys.path.insert(0, _FICHIER_ENGINE_PATH)
+
+try:
+    from core.download.engine import Downloader as FichierDownloader, DownloadResult as FichierDownloadResult
+except Exception as e:
+    logger.warning(f"Não foi possível importar o engine do 1fichier-dl: {e}")
+    FichierDownloader = None
 
 
 async def download_file(
@@ -35,12 +47,13 @@ async def download_file(
     target_dir = output_dir or DOWNLOAD_DIR
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    # Usa curl para links do 1fichier (aria2c recebe 410/Gone nesse servidor)
-    if use_curl or "1fichier" in url.lower():
-        return await _download_with_curl(
+    # Usa o engine do 1fichier-dl-cli com backend aria2c para links do 1fichier
+    if "1fichier" in url.lower():
+        return await _download_with_1fichier_engine(
             url=url,
             output_dir=target_dir,
             custom_filename=custom_filename,
+            progress_callback=progress_callback,
             cancel_event=cancel_event,
         )
 
@@ -319,3 +332,88 @@ def _is_valid_downloaded_file(path: Path) -> bool:
         return True
     except Exception:
         return False
+
+
+class _FichierReporter:
+    """Adapta o DownloadReporter do engine do 1fichier-dl para o
+    progress_callback do downloader.py."""
+
+    def __init__(self, callback: Callable[[int, str, str, str, str], asyncio.Future | None], loop: asyncio.AbstractEventLoop):
+        self._callback = callback
+        self._loop = loop
+
+    def on_status(self, message: str) -> None:
+        logger.info(f"1fichier engine: {message}")
+
+    def on_progress(self, downloaded: int, total: int, speed: float) -> None:
+        if not self._callback:
+            return
+        percent = int(100 * downloaded / total) if total else 0
+        speed_str = f"{speed / 1024:.1f}KiB/s"
+        eta_str = "--"
+        if total and speed > 0:
+            remaining = total - downloaded
+            eta_sec = remaining / speed
+            eta_str = f"{int(eta_sec // 60)}m{int(eta_sec % 60)}s"
+        # Agenda o callback no loop do asyncio
+        asyncio.run_coroutine_threadsafe(
+            self._callback(percent, speed_str, eta_str, str(downloaded), str(total), "aria2c"),
+            self._loop,
+        )
+
+    def on_complete(self, result: FichierDownloadResult) -> None:
+        logger.info(f"1fichier download completo: {result.path} ({result.size} bytes)")
+
+
+async def _download_with_1fichier_engine(
+    url: str,
+    output_dir: Path,
+    custom_filename: Optional[str] = None,
+    progress_callback: Optional[Callable[[int, str, str, str, str], asyncio.Future | None]] = None,
+    cancel_event: Optional[asyncio.Event] = None,
+) -> Path:
+    """
+    Baixa um arquivo do 1fichier usando o engine do 1fichier-dl-cli com backend aria2c.
+    O engine resolve o link direto via POST e entrega a transferência ao aria2c,
+    que faz o download real com múltiplas conexões e suporte a resume (.unfinished).
+    """
+    if FichierDownloader is None:
+        raise RuntimeError("Engine do 1fichier-dl não está disponível")
+
+    target_dir = output_dir or DOWNLOAD_DIR
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    loop = asyncio.get_running_loop()
+    reporter = _FichierReporter(progress_callback, loop) if progress_callback else None
+
+    downloader = FichierDownloader(
+        output_dir=str(target_dir),
+        timeout=60,
+        reporter=reporter,
+        overwrite=False,
+        aria2c=True,
+        aria2c_path="aria2c",
+        aria2c_connections=ARIA2C_MAX_CONNECTIONS,
+    )
+
+    logger.info(f"Iniciando download 1fichier via engine (aria2c backend) para: {url}")
+    logger.info(f"Diretório de destino: {target_dir}")
+
+    try:
+        result = await asyncio.get_running_loop().run_in_executor(
+            None,
+            lambda: downloader.download(url, filename=custom_filename),
+        )
+    except Exception as e:
+        logger.error(f"Engine do 1fichier falhou: {e}")
+        raise
+
+    result_path = Path(result.path)
+    if result_path and result_path.exists() and _is_valid_downloaded_file(result_path):
+        logger.info(
+            f"Download 1fichier concluído e validado: {result_path.name} "
+            f"({result_path.stat().st_size / (2**20):.1f} MB)"
+        )
+        return result_path
+
+    raise RuntimeError(f"Download 1fichier não produziu um arquivo válido para {url}")
