@@ -8,7 +8,9 @@ import catalog
 import llm_parser
 import resolver
 import downloader
+from downloader import _safe_filename
 import extractor
+import fichier_downloader
 import ps4_installer
 from logger_utils import GameLogger
 
@@ -81,6 +83,23 @@ async def run_cli(query: str):
         game_dir = config.DOWNLOAD_DIR / safe_title
         game_dir.mkdir(parents=True, exist_ok=True)
 
+        # Pastas do Akirabox têm vários arquivos; expande antes de baixar.
+        expanded_queue = []
+        for name, raw_url in download_queue:
+            if "akirabox" in raw_url.lower() and "/folder" in raw_url.lower():
+                print(f"\n📂 Expandindo pasta Akirabox: {raw_url}")
+                try:
+                    folder_files = await resolver.resolve_akirabox_folder(raw_url)
+                except Exception as e:
+                    glog.log(f"Falha ao expandir pasta {raw_url}: {e}", section="download", level="WARNING")
+                    print(f"   ⚠️ Falha ao expandir pasta: {e}")
+                else:
+                    for file_idx, file_url in enumerate(folder_files, start=1):
+                        expanded_queue.append((f"{name}.{file_idx}", file_url))
+            else:
+                expanded_queue.append((name, raw_url))
+        download_queue = expanded_queue
+
         glog.section("Resolução de links e downloads")
         glog.log_json(
             "Fila de downloads",
@@ -90,32 +109,164 @@ async def run_cli(query: str):
         print(f"📁 Pasta de destino no HDD: {game_dir}")
 
         all_pkgs = []
+        failed_items = []
 
         for name, raw_url in download_queue:
             glog.log(f"Processando item: {name}", section="download")
             glog.log(f"URL original: {raw_url}", section="download")
 
-            print(f"\n🔗 Resolvendo link do {name} via Zen Browser (Kitsune)...")
-            print(f"   URL original: {raw_url}")
-            direct_url = await resolver.resolve_download_url(raw_url)
-            glog.log(f"URL direta resolvida: {direct_url}", section="download")
-            print(f"   URL direta: {direct_url[:90]}...")
+            # Links 1fichier usam o engine do 1fichier-dl (resolve + download em um passo,
+            # sem depender do navegador Kitsune/Zen)
+            use_fichier_engine = "1fichier" in raw_url.lower() and config.FICHIER_DL_USE_ENGINE
 
-            print(f"\n⬇️ Baixando {name} com aria2c...")
-            downloaded_file = await downloader.download_file(
-                url=direct_url,
-                output_dir=game_dir
-            )
-            size_mb = downloaded_file.stat().st_size / (2**20) if downloaded_file.exists() else 0
-            glog.log(f"Download concluído: {downloaded_file} ({size_mb:.1f} MB)", section="download")
-            print(f"✅ Arquivo baixado: {downloaded_file}")
+            try:
+                if use_fichier_engine:
+                    print(f"\n📥 Baixando {name} com o engine 1fichier-dl...")
+                    print(f"   URL original: {raw_url}")
+                    downloaded_file = await fichier_downloader.download_1fichier_file(
+                        url=raw_url,
+                        output_dir=game_dir,
+                        # A senha do .env tem prioridade; senão usa a senha que o LLM
+                        # escolheu para esta versão do jogo (archive_password).
+                        password=config.FICHIER_DL_PASSWORD or parsed.archive_password or None,
+                        proxy=config.FICHIER_DL_PROXY or None,
+                        timeout=config.FICHIER_DL_TIMEOUT,
+                        overwrite=config.FICHIER_DL_OVERWRITE,
+                    )
+                    glog.log(f"Download 1fichier-dl concluído: {downloaded_file}", section="download")
+                    print(f"✅ Arquivo baixado: {downloaded_file}")
+                else:
+                    print(f"\n🔗 Resolvendo link do {name} via Zen Browser (Kitsune)...")
+                    print(f"   URL original: {raw_url}")
+                    # Para Akirabox, resolvemos sem target_dir para obter o link
+                    # direto + cookies e baixar com aria2c (múltiplas conexões,
+                    # mais rápido que o navegador). Para outros servidores, o
+                    # target_dir permite download direto pelo navegador quando
+                    # necessário.
+                    is_akirabox = "akirabox" in raw_url.lower()
+                    resolved_list = await resolver.resolve_download_urls(
+                        raw_url,
+                        target_dir=None if is_akirabox else game_dir,
+                        custom_filename=_safe_filename(Path(raw_url).name or "arquivo"),
+                    )
+                    if not resolved_list:
+                        raise RuntimeError("Nenhum link direto resolvido")
+                    # Para páginas agregadoras, usa o primeiro link de arquivo.
+                    resolved = resolved_list[0]
+                    direct_url = resolved.url
+                    cookies = resolved.cookies
+                    glog.log(f"URL direta resolvida: {direct_url}", section="download")
+                    print(f"   URL direta: {direct_url[:90]}...")
+                    if cookies:
+                        print(f"   Cookies de sessão: {len(cookies)} extraído(s)")
 
-            print(f"\n📦 Processando / Descompactando {downloaded_file.name}...")
-            pkgs = await extractor.extract_and_cleanup(downloaded_file, parsed.archive_password)
-            all_pkgs.extend(pkgs)
-            glog.log(f"PKGs prontos ({name}): {[p.name for p in pkgs]}", section="extração")
-            for p in pkgs:
-                print(f"   PKG pronto: {p.name}")
+                    # Se o download já foi feito pelo navegador (não-Akirabox com
+                    # target_dir), usa o caminho do arquivo diretamente.
+                    if resolved.downloaded_path and resolved.downloaded_path.exists():
+                        downloaded_file = resolved.downloaded_path
+                        glog.log(f"Download concluído (via navegador): {downloaded_file}", section="download")
+                        print(f"✅ Arquivo baixado: {downloaded_file}")
+                    else:
+                        print(f"\n⬇️ Baixando {name} com aria2c...")
+                        # Links do Akirabox são temporários e de uso único;
+                        # se o download falhar (link expirado / 404), re-resolvemos
+                        # um link novo antes de desistir.
+                        max_link_attempts = 2
+                        max_retries_per_link = 3
+                        downloaded_file = None
+                        link_idx = 0
+                        while link_idx < max_link_attempts and downloaded_file is None:
+                            if link_idx > 0:
+                                print(
+                                    f"   Re-resolvendo link akirabox "
+                                    f"(tentativa {link_idx + 1}/{max_link_attempts})..."
+                                )
+                                try:
+                                    resolved_list = await resolver.resolve_download_urls(
+                                        raw_url,
+                                        target_dir=None if is_akirabox else game_dir,
+                                        custom_filename=_safe_filename(
+                                            Path(raw_url).name or "arquivo"
+                                        ),
+                                    )
+                                    if not resolved_list:
+                                        raise RuntimeError("Nenhum link direto resolvido")
+                                    resolved = resolved_list[0]
+                                    direct_url = resolved.url
+                                    cookies = resolved.cookies
+                                    glog.log(
+                                        f"Novo link direto resolvido: {direct_url[:80]}...",
+                                        section="download",
+                                    )
+                                    print(f"   Novo link direto: {direct_url[:90]}...")
+                                except Exception as e:
+                                    glog.log(
+                                        f"Falha ao re-resolver link de {name}: {e}",
+                                        section="download", level="WARNING",
+                                    )
+                                    link_idx += 1
+                                    await asyncio.sleep(3)
+                                    continue
+
+                            try:
+                                # Links akirabox expiram rápido; usa max_retries=0
+                                # para falhar rápido e permitir re-resolução do link.
+                                max_retries_akira = 0 if is_akirabox else 5
+                                downloaded_file = await downloader.download_file(
+                                    url=direct_url,
+                                    output_dir=game_dir,
+                                    cookies=cookies,
+                                    max_retries=max_retries_akira,
+                                )
+                                glog.log(f"Download concluído: {downloaded_file}", section="download")
+                                print(f"✅ Arquivo baixado: {downloaded_file}")
+                            except Exception as e:
+                                error_msg = str(e)
+                                glog.log(
+                                    f"Falha no download de {name} "
+                                    f"(link {link_idx + 1}): {error_msg}",
+                                    section="download", level="WARNING",
+                                )
+                                is_connection_error = any(
+                                    kw in error_msg.lower()
+                                    for kw in (
+                                        "código de erro 22", "código 22", "http 404", "link expirado",
+                                        "servidor não encontrado", "server not found",
+                                        "connection refused", "connection timed out",
+                                        "dns", "name or service not known",
+                                        "unreachable", "timeout",
+                                    )
+                                )
+                                # Se não for erro de conexão ou já esgotou os links,
+                                # levanta a exceção para o bloco externo tratar.
+                                if not is_connection_error or link_idx >= max_link_attempts - 1:
+                                    raise
+                                link_idx += 1
+                                await asyncio.sleep(3)
+
+                size_mb = downloaded_file.stat().st_size / (2**20) if downloaded_file.exists() else 0
+                glog.log(f"Download concluído: {downloaded_file} ({size_mb:.1f} MB)", section="download")
+
+                print(f"\n📦 Processando / Descompactando {downloaded_file.name}...")
+                pkgs = await extractor.extract_and_cleanup(downloaded_file, parsed.archive_password)
+                all_pkgs.extend(pkgs)
+                glog.log(f"PKGs prontos ({name}): {[p.name for p in pkgs]}", section="extração")
+                for p in pkgs:
+                    print(f"   PKG pronto: {p.name}")
+            except resolver.ResolverHumanCheckError as e:
+                glog.log(f"{name}: verificação humana necessária: {e}", section="download", level="ERROR")
+                print(f"   ⚠️ {name}: {e}")
+                failed_items.append(name)
+            except Exception as e:
+                glog.log_error(f"download:{name}", e)
+                print(f"   ❌ Falha em {name}: {e}")
+                failed_items.append(name)
+
+        if not all_pkgs:
+            glog.log(f"Nenhum PKG baixado. Falhas: {failed_items}", section="download", level="ERROR")
+            print("\n❌ Nenhum PKG pôde ser baixado.")
+            glog.finish(status="FALHOU_DOWNLOAD", summary=parsed.title)
+            return
 
         glog.section("Instalação no PS4")
         print(f"\n🕹️ Verificando status do PS4 ({config.PS4_IP})...")
