@@ -357,11 +357,12 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                         await asyncio.sleep(3)
 
                     # Callback de atualização do progresso no Telegram
-                    async def on_progress(percent, speed, eta, downloaded, total):
+                    async def on_progress(percent, speed, eta, downloaded, total, tool_name="aria2c"):
+                        tool_emoji = "⚡" if tool_name == "aria2c" else "🌐"
                         text = (
                             f"{summary_text}\n\n"
                             f"{history}"
-                            f"⬇️ **Baixando {item_name}** [{server}] (link {link_idx + 1}):\n"
+                            f"⬇️ **Baixando {item_name}** [{server}] ({tool_name}) (link {link_idx + 1}):\n"
                             f"📊 Progresso: `{percent}%` ({downloaded} / {total})\n"
                             f"⚡ Velocidade: `{speed}` | ⏳ Restante: `{eta}`"
                         )

@@ -56,6 +56,7 @@ async def download_file(
         return c
 
     cmd = build_cmd()
+    tool_name = "aria2c"
 
     last_error: Optional[Exception] = None
 
@@ -131,7 +132,7 @@ async def download_file(
                 if progress_callback and (current_time - last_update_time >= 3.0 or percent == 100):
                     last_update_time = current_time
                     try:
-                        cb_res = progress_callback(percent, speed, eta, downloaded, total)
+                        cb_res = progress_callback(percent, speed, eta, downloaded, total, tool_name)
                         if asyncio.iscoroutine(cb_res):
                             await cb_res
                     except Exception as e:
@@ -213,6 +214,7 @@ async def _download_with_curl(
     target_dir.mkdir(parents=True, exist_ok=True)
 
     output_path = target_dir / custom_filename if custom_filename else target_dir
+    tool_name = "curl"
 
     cmd = [
         "curl",
