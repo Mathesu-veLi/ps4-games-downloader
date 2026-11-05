@@ -249,16 +249,73 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
 
             return links_extra
 
+        # Diretório exclusivo para este jogo no HDD
+        safe_title = "".join(c for c in parsed.title if c.isalnum() or c in (" ", "_", "-")).strip()
+        game_dir = config.DOWNLOAD_DIR / safe_title
+        game_dir.mkdir(parents=True, exist_ok=True)
+
+        # Verifica quais arquivos já existem na pasta de destino para não baixar novamente
+        existing_pkgs = [
+            f for f in game_dir.glob("*.pkg")
+            if not f.name.endswith(".aria2") and f.stat().st_size > 1024
+        ]
+        # Arquivos .pkg que têm um correspondente .aria2 indicam download interrompido
+        # (o aria2c não terminou de gravar). Esses não contam como concluídos.
+        incomplete_pkg_stems = {
+            f.stem for f in game_dir.glob("*.aria2")
+        }
+        existing_pkg_names = [
+            f.name.lower() for f in existing_pkgs
+            if f.stem not in incomplete_pkg_stems
+        ]
+
+        def _already_downloaded(item_name: str) -> bool:
+            """Verifica se já existe um .pkg baixado para este item."""
+            item_lower = item_name.lower()
+            for pkg_name in existing_pkg_names:
+                # Para "Jogo Base": qualquer .pkg que não contenha "update" ou "dlc"
+                if item_lower == "jogo base":
+                    if "update" not in pkg_name and "dlc" not in pkg_name:
+                        return True
+                # Para updates: .pkg que contenha "update"
+                elif "update" in item_lower:
+                    if "update" in pkg_name:
+                        return True
+                # Para DLCs: .pkg que contenha "dlc"
+                elif "dlc" in item_lower:
+                    if "dlc" in pkg_name:
+                        return True
+            return False
+
         # Prepara a lista de itens para baixar: (nome, url)
         download_queue = []
         if parsed.game_base_url and _is_valid_http_url(parsed.game_base_url):
-            download_queue.append(("Jogo Base", parsed.game_base_url))
+            if not _already_downloaded("Jogo Base"):
+                download_queue.append(("Jogo Base", parsed.game_base_url))
+            else:
+                glog.log(
+                    f"Jogo Base já existe na pasta, pulando download.",
+                    section="download",
+                )
         if parsed.update_url and _is_valid_http_url(parsed.update_url):
             update_label = parsed.update_title or "Update"
-            download_queue.append((update_label, parsed.update_url))
+            if not _already_downloaded(update_label):
+                download_queue.append((update_label, parsed.update_url))
+            else:
+                glog.log(
+                    f"{update_label} já existe na pasta, pulando download.",
+                    section="download",
+                )
         for idx, dlc_url in enumerate(parsed.dlc_urls, start=1):
             if _is_valid_http_url(dlc_url):
-                download_queue.append((f"DLC {idx}", dlc_url))
+                dlc_label = f"DLC {idx}"
+                if not _already_downloaded(dlc_label):
+                    download_queue.append((dlc_label, dlc_url))
+                else:
+                    glog.log(
+                        f"{dlc_label} já existe na pasta, pulando download.",
+                        section="download",
+                    )
 
         # Adiciona links espelho extraídos da página bruta (fallback quando Akirabox falha)
         links_espelho = _extrair_links_da_pagina(candidate_pages)
@@ -274,11 +331,6 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
 
         # Ordena por prioridade de servidor (Akirabox primeiro, 1file por último)
         download_queue.sort(key=lambda item: _server_priority(item[1]))
-
-        # Diretório exclusivo para este jogo no HDD
-        safe_title = "".join(c for c in parsed.title if c.isalnum() or c in (" ", "_", "-")).strip()
-        game_dir = config.DOWNLOAD_DIR / safe_title
-        game_dir.mkdir(parents=True, exist_ok=True)
 
         glog.section("4. Resolução de links e downloads")
         glog.log_json(
