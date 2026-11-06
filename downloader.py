@@ -26,6 +26,7 @@ STATUS_REGEX = re.compile(r"status=(\d{3})")
 # Status que indicam servidor ocupado/limitando: o link continua bom, só precisa esperar.
 _TRANSIENT_STATUSES = {429, 502, 503, 504}
 _TRANSIENT_BACKOFF = 15.0  # segundos, multiplicado pelo número da tentativa
+_CURL_PROGRESS_INTERVAL = 3.0  # segundos entre notificações de progresso do curl
 
 _TOKEN_SEGMENT_REGEX = re.compile(r"^[A-Za-z0-9_.~-]{24,}$")
 _URL_IN_TEXT_REGEX = re.compile(r"https?://[^\s'\"]+")
@@ -696,7 +697,7 @@ async def _download_with_curl(
 
     while True:
         now = time.monotonic()
-        if progress_callback and now - last_report >= 3.0 and output_path.exists():
+        if progress_callback and now - last_report >= _CURL_PROGRESS_INTERVAL and output_path.exists():
             size = output_path.stat().st_size
             speed_bps = max(size - last_size, 0) / (now - last_report)
             total = expected_size or 0
