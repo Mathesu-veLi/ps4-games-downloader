@@ -163,6 +163,12 @@ def _build_aria2c_cmd(
         "--timeout=60",
         f"--user-agent={USER_AGENT}",
         f"--referer={referer}",
+        # Por padrão o aria2c anuncia "Accept: */*,application/metalink4+xml,..." e
+        # "Want-Digest: SHA-512...", cabeçalhos que nenhum navegador/curl envia e que
+        # servidores atrás de WAF recusam (status 403 -> aria2c sai com código 22).
+        "--header=Accept: */*",
+        "--header=Accept-Language: en-US,en;q=0.9",
+        "--no-want-digest-header=true",
     ]
     # Cookies de sessão (ex: Turnstile) são passados como header Cookie
     # para o aria2c e para o curl fallback.
