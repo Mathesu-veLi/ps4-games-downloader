@@ -298,7 +298,6 @@ async def download_file(
     Notifica o progresso através de progress_callback(percent, speed, eta, downloaded, total).
     Retorna o Path do arquivo baixado.
     Se cancel_event for fornecido e for setado, o download é interrompido.
-    Quando attempt >= 6, reduz para 1 conexão (fallback para rate-limiting 403).
     Cookies de sessão (ex: Akirabox com Turnstile) são enviados como header Cookie
     para o aria2c e para o curl fallback.
 
@@ -365,15 +364,6 @@ async def download_file(
             logger.warning(
                 f"Tentativa {attempt}/{max_attempts} para {url} (erro anterior: {last_error})"
             )
-            # Fallback: na 6ª tentativa em diante, reduz para 1 conexão
-            # para contornar rate-limiting 403 do servidor de download.
-            if attempt >= 6:
-                max_conn = 1
-                max_split = 1
-                logger.warning(
-                    f"Fallback 1 conexão na tentativa {attempt}: "
-                    f"reduzindo conexões para {max_conn} e split para {max_split}"
-                )
             await asyncio.sleep(retry_delay)
 
         # Os cookies de sessão valem só para o host original (não vão para um CDN).
@@ -534,36 +524,30 @@ async def download_file(
                 continue
             break
 
-    # Fallback: tenta curl quando o aria2c esgotou todas as tentativas.
-    # O curl consegue baixar do Akirabox mesmo quando o aria2c recebe 403.
-    # Quando max_retries=0 (apenas 1 tentativa), não tenta curl: levanta
-    # exceção para o chamador resolver um link novo.
-    if max_retries > 0:
-        logger.warning(
-            f"Aria2c esgotou todas as {max_retries + 1} tentativas para {url}. "
-            f"Tentando fallback com curl..."
+    # Último recurso: curl (1 conexão, com retomada). Só chega aqui quando a sonda mostrou
+    # que o link funciona para o curl mas não para o aria2c (ou o servidor seguiu ocupado).
+    # Se o aria2c deixou progresso (.aria2), o curl não pode continuar em cima do arquivo
+    # esparso dele: o erro sobe e a próxima execução retoma com o aria2c.
+    if _aria2_control_file(output_path).exists():
+        raise last_error if last_error is not None else DownloadError(
+            f"Download incompleto de {output_path.name}; retome com o aria2c"
         )
-        try:
-            return await _download_with_curl(
-                url=url,
-                output_dir=target_dir,
-                custom_filename=output_name,
-                cancel_event=cancel_event,
-                cookies=cookies,
-            )
-        except Exception as curl_error:
-            logger.error(f"Curl fallback também falhou: {curl_error}")
-            if last_error is not None:
-                raise last_error from curl_error
-            raise RuntimeError(
-                f"Download não conseguiu produzir um arquivo válido para {url}"
-            ) from curl_error
-    else:
-        # max_retries=0: não tenta curl, levanta exceção para o chamador
-        # tentar resolver um link novo.
-        raise last_error if last_error is not None else RuntimeError(
-            f"Download não conseguiu produzir um arquivo válido para {url}"
+    logger.warning(f"aria2c não conseguiu baixar {output_name}; tentando curl (1 conexão, com retomada)...")
+    try:
+        return await _download_with_curl(
+            url=url,
+            output_dir=target_dir,
+            custom_filename=output_name,
+            cancel_event=cancel_event,
+            cookies=cookies,
         )
+    except Exception as curl_error:
+        logger.error(f"Curl fallback também falhou: {curl_error}")
+        if last_error is not None:
+            raise last_error from curl_error
+        raise DownloadError(
+            f"Download não conseguiu produzir um arquivo válido para {url}", tool="curl"
+        ) from curl_error
 
 
 async def _download_with_curl(
