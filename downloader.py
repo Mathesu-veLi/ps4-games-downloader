@@ -111,6 +111,45 @@ def _is_1fichier_share_url(url: str) -> bool:
     return host.endswith(".1fichier.com") and not host.startswith(("c-", "a-", "d-"))
 
 
+def _build_aria2c_cmd(
+    url: str,
+    target_dir: Path,
+    output_name: str,
+    connections: int,
+    split: int,
+    referer: str,
+    cookies: Optional[dict] = None,
+) -> list[str]:
+    """Monta a linha de comando do aria2c (múltiplas conexões e retomada)."""
+    cmd = [
+        "aria2c",
+        "-d", str(target_dir),
+        "-o", output_name,
+        "-x", str(connections),
+        "-s", str(split),
+        "-k", "1M",
+        "--summary-interval=2",
+        "--console-log-level=notice",
+        "--file-allocation=none",
+        "--allow-overwrite=true",
+        "--auto-file-renaming=false",
+        "--continue=true",  # retoma downloads interrompidos de onde parou
+        "--max-tries=2",
+        "--retry-wait=3",
+        "--connect-timeout=30",
+        "--timeout=60",
+        f"--user-agent={USER_AGENT}",
+        f"--referer={referer}",
+    ]
+    # Cookies de sessão (ex: Turnstile) são passados como header Cookie
+    # para o aria2c e para o curl fallback.
+    if cookies:
+        cookie_str = "; ".join(f"{k}={v}" for k, v in cookies.items())
+        cmd.append(f"--header=Cookie: {cookie_str}")
+    cmd.append(url)
+    return cmd
+
+
 async def download_file(
     url: str,
     output_dir: Optional[Path] = None,
@@ -182,35 +221,6 @@ async def download_file(
     max_conn = connections if connections is not None else ARIA2C_MAX_CONNECTIONS
     max_split = split if split is not None else ARIA2C_SPLIT
 
-    def build_cmd() -> list[str]:
-        cmd = [
-            "aria2c",
-            "-d", str(target_dir),
-            "-o", output_name,
-            "-x", str(max_conn),
-            "-s", str(max_split),
-            "-k", "1M",
-            "--summary-interval=2",
-            "--console-log-level=notice",
-            "--file-allocation=none",
-            "--allow-overwrite=true",
-            "--auto-file-renaming=false",
-            "--continue=true",  # retoma downloads interrompidos de onde parou
-            "--max-tries=2",
-            "--retry-wait=3",
-            "--connect-timeout=30",
-            "--timeout=60",
-            f"--user-agent={USER_AGENT}",
-            f"--referer={referer}",
-        ]
-        # Cookies de sessão (ex: Turnstile) são passados como header Cookie
-        # para o aria2c e para o curl fallback.
-        if cookies:
-            cookie_str = "; ".join(f"{k}={v}" for k, v in cookies.items())
-            cmd.append(f"--header=Cookie: {cookie_str}")
-        cmd.append(url)
-        return cmd
-
     tool_name = "aria2c"
     last_error: Optional[Exception] = None
 
@@ -230,7 +240,9 @@ async def download_file(
                 )
             await asyncio.sleep(retry_delay)
 
-        cmd = build_cmd()
+        cmd = _build_aria2c_cmd(
+            url, target_dir, output_name, max_conn, max_split, referer, cookies
+        )
         logger.info(f"Iniciando download aria2c (tentativa {attempt}) no diretório: {target_dir}")
         logger.info(f"Comando aria2c: {' '.join(cmd)}")
         process = await asyncio.create_subprocess_exec(
