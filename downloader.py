@@ -23,6 +23,10 @@ PROGRESS_REGEX = re.compile(r"\[#[a-f0-9]+\s+([^\s/]+)/([^\s(]+)\((\d+)%\)\s+.*?
 # "errorCode=22 The response status is not successful. status=403".
 STATUS_REGEX = re.compile(r"status=(\d{3})")
 
+# Status que indicam servidor ocupado/limitando: o link continua bom, só precisa esperar.
+_TRANSIENT_STATUSES = {429, 502, 503, 504}
+_TRANSIENT_BACKOFF = 15.0  # segundos, multiplicado pelo número da tentativa
+
 _PROBE_MARK = "__PROBE__"
 _CONTENT_RANGE_REGEX = re.compile(r"^content-range:\s*bytes\s+\d+-\d+/(\d+)", re.I | re.M)
 _CONTENT_LENGTH_REGEX = re.compile(r"^content-length:\s*(\d+)", re.I | re.M)
@@ -219,6 +223,15 @@ async def _probe_with_curl(
     sizes = _CONTENT_RANGE_REGEX.findall(text) or _CONTENT_LENGTH_REGEX.findall(text)
     total_size = int(sizes[-1]) if sizes and int(sizes[-1]) > 0 else None
     return ProbeResult(status=status, final_url=final_url, total_size=total_size)
+
+
+def _aria2_control_file(output_path: Path) -> Path:
+    """Arquivo .aria2 que o aria2c mantém enquanto o download está incompleto.
+
+    É o sinal confiável de progresso retomável: o arquivo parcial é esparso e já
+    aparece quase do tamanho final, então o tamanho dele não diz nada.
+    """
+    return output_path.with_name(output_path.name + ".aria2")
 
 
 def _build_aria2c_cmd(
@@ -475,6 +488,27 @@ async def download_file(
         )
         for error_line in error_lines:
             logger.warning(f"aria2c: {error_line}")
+
+        # Há progresso retomável: o problema não é o primeiro contato com o servidor.
+        # Se o servidor passou a recusar (token expirado no meio do download), um link
+        # novo continua de onde parou, pois o nome do arquivo é o mesmo; senão repete.
+        if _aria2_control_file(output_path).exists():
+            if http_status in (401, 403, 404, 410):
+                raise LinkExpiredError(
+                    f"Link expirou durante o download (HTTP {http_status}); "
+                    f"um novo link retoma de onde parou",
+                    tool="aria2c",
+                    exit_code=process.returncode,
+                    http_status=http_status,
+                )
+            continue
+
+        # Servidor ocupado ou limitando a taxa: espera e repete o mesmo link.
+        if http_status in _TRANSIENT_STATUSES:
+            wait = _TRANSIENT_BACKOFF * attempt
+            logger.warning(f"HTTP {http_status}: servidor ocupado; aguardando {wait:.0f}s para repetir o mesmo link")
+            await asyncio.sleep(wait)
+            continue
 
         # Primeira falha: pergunta ao servidor, com curl, o que ele responde a este link.
         # Isso separa "o link morreu" de "o servidor recusa o aria2c" (o link funciona
