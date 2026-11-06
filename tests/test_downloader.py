@@ -1,0 +1,149 @@
+"""Testes do downloader contra um servidor HTTP local (precisam de aria2c e curl)."""
+import asyncio
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import downloader  # noqa: E402
+
+SIZE = 8 * 1024 * 1024
+DATA = b"0123456789abcdef" * (SIZE // 16)
+
+
+class FakeHost:
+    """Servidor local. `rule(handler, ranged)` devolve um status para recusar, ou None."""
+
+    def __init__(self, rule=None, redirect=False):
+        self.rule, self.redirect = rule, redirect
+        self.requests: list[tuple[str, str | None]] = []
+        host = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def reply(self, code, **headers):
+                self.send_response(code)
+                for key, value in headers.items():
+                    self.send_header(key.replace("_", "-"), value)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def do_GET(self):
+                rng = self.headers.get("Range")
+                host.requests.append((self.path.split("?")[0], rng))
+                if self.path.startswith("/download/"):
+                    refused = host.rule(self) if host.rule else None
+                    if refused:
+                        return self.reply(refused)
+                    if host.redirect:
+                        return self.reply(302, Location=f"http://127.0.0.1:{host.port}/cdn/f.pkg?sig=1")
+                first, last = 0, SIZE - 1
+                if rng:
+                    start, _, end = rng[6:].partition("-")
+                    first, last = int(start), int(end) if end else SIZE - 1
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes {first}-{last}/{SIZE}")
+                else:
+                    self.send_response(200)
+                self.send_header("Content-Length", str(last - first + 1))
+                self.send_header("Accept-Ranges", "bytes")
+                self.end_headers()
+                try:
+                    self.wfile.write(DATA[first:last + 1])
+                except OSError:
+                    pass
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        self.url = f"http://127.0.0.1:{self.port}/download/token/f.pkg"
+
+    def __enter__(self):
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def ranged(self, prefix):
+        return [r for r in self.requests if r[0].startswith(prefix) and r[1]]
+
+
+def blocks_aria2c(*args, **kwargs):
+    """Simula um gateway que reconhece o aria2c (o curl usa outro User-Agent)."""
+    return [a.replace(downloader.USER_AGENT, "aria2-blocked") for a in _original_cmd(*args, **kwargs)]
+
+
+_original_cmd = downloader._build_aria2c_cmd
+
+
+@unittest.skipUnless(shutil.which("aria2c") and shutil.which("curl"), "requer aria2c e curl")
+class DownloaderTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.addCleanup(setattr, downloader, "_build_aria2c_cmd", _original_cmd)
+        self.addCleanup(setattr, downloader, "_TRANSIENT_BACKOFF", downloader._TRANSIENT_BACKOFF)
+
+    def run_download(self, host):
+        return asyncio.run(downloader.download_file(host.url, output_dir=self.dir))
+
+    def test_aceita_servidor_que_recusa_accept_de_metalink(self):
+        rule = lambda h: 403 if "metalink" in h.headers.get("Accept", "") or h.headers.get("Want-Digest") else None
+        with FakeHost(rule) as host:
+            path = self.run_download(host)
+            self.assertEqual(path.read_bytes(), DATA)
+            self.assertGreaterEqual(len(host.ranged("/download/")), 2)  # várias conexões
+
+    def test_gateway_que_recusa_aria2c_usa_cdn_com_varias_conexoes(self):
+        downloader._build_aria2c_cmd = blocks_aria2c
+        rule = lambda h: 403 if "blocked" in h.headers.get("User-Agent", "") else None
+        with FakeHost(rule, redirect=True) as host:
+            path = self.run_download(host)
+            self.assertEqual(path.read_bytes(), DATA)
+            self.assertGreaterEqual(len(host.ranged("/cdn/")), 2)
+
+    def test_sem_redirect_cai_para_curl(self):
+        downloader._build_aria2c_cmd = blocks_aria2c
+        rule = lambda h: 403 if "blocked" in h.headers.get("User-Agent", "") else None
+        with FakeHost(rule) as host:
+            path = self.run_download(host)
+            self.assertEqual(path.read_bytes(), DATA)
+
+    def test_link_morto_levanta_link_expirado_sem_insistir(self):
+        with FakeHost(lambda h: 403) as host:
+            with self.assertRaises(downloader.LinkExpiredError) as ctx:
+                self.run_download(host)
+            self.assertEqual(ctx.exception.http_status, 403)
+            self.assertFalse((self.dir / "f.pkg").exists())
+
+    def test_429_espera_e_repete_o_mesmo_link(self):
+        downloader._TRANSIENT_BACKOFF = 0.2
+        calls = {"n": 0}
+
+        def rule(handler):
+            calls["n"] += 1
+            return 429 if calls["n"] == 1 else None
+
+        with FakeHost(rule) as host:
+            self.assertEqual(self.run_download(host).read_bytes(), DATA)
+
+    def test_erro_do_aria2c_traz_o_status_http(self):
+        with FakeHost(lambda h: 503) as host:
+            downloader._TRANSIENT_BACKOFF = 0.1
+            with self.assertRaises(downloader.DownloadError) as ctx:
+                asyncio.run(downloader.download_file(host.url, output_dir=self.dir, max_retries=1))
+            self.assertEqual(ctx.exception.http_status, 503)
+            self.assertIn("HTTP 503", str(ctx.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

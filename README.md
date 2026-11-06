@@ -14,6 +14,9 @@ Automação completa para solicitar jogos de PS4 via Telegram (ou CLI), buscar n
    * Identifica links de Jogo Base, Update oficial e DLCs, além da senha dos arquivos.
 4. **Resolução de Link com Kitsune**: O bot abre uma aba em segundo plano no seu navegador preferido (via Kitsune MCP), onde os scripts do Akirabox geram a URL direta do CDN.
 5. **Download em Alta Velocidade**: O `aria2c` baixa os pacotes diretamente para a pasta configurada no `.env` (padrão: `/mnt/HDD/Downloads/PS4`, economizando o espaço do sistema).
+   * Ordem de tentativas: `aria2c` com 8 conexões (cabeçalhos de navegador, retomada pelo arquivo `.aria2`) → se falhar sem progresso, uma sonda com `curl` separa link expirado de recusa ao aria2c → `aria2c` de novo na URL final dos redirects → `curl` (1 conexão, com retomada) como último recurso.
+   * O status HTTP real de cada falha do aria2c aparece no log (`código 22 (HTTP 403)`). Um novo link do Akirabox só é resolvido quando o servidor recusa o link também para o `curl`.
+   * Testes: `python3 -m unittest tests.test_downloader` (requer `aria2c` e `curl`).
 6. **Descompactação Inteligente**: Sevier em `.rar` (inclusive multi-partes) ou `.zip`, o bot extrai com a senha correta e remove os arquivos compactados para liberar disco.
 7. **Instalação no PS4**: O bot checa se o console está ligado e dispara a instalação sequencialmente (Base ➔ Update ➔ DLCs) através do `DirectPackageInstaller.Desktop`. Se o PS4 estiver desligado, ele notifica no Telegram e aguarda você ligá-lo com um botão interativo!
 
