@@ -11,6 +11,7 @@ from kitsune.bridge_client import BridgeClient
 
 import config
 import fichier_downloader
+from downloader import mask_url
 
 logger = logging.getLogger(__name__)
 
@@ -604,7 +605,7 @@ async def resolve_1fichier_link(url: str, max_wait_seconds: int = 70) -> str:
                 f"Não foi possível localizar o link direto de download do 1fichier na página: {url}"
             )
 
-        logger.info(f"Link direto resolvido com sucesso: {direct_download_url[:80]}...")
+        logger.info(f"Link direto resolvido com sucesso: {mask_url(direct_download_url)}")
         return direct_download_url
 
     finally:

@@ -8,7 +8,7 @@ import catalog
 import llm_parser
 import resolver
 import downloader
-from downloader import _safe_filename
+from downloader import _safe_filename, mask_url
 import extractor
 import fichier_downloader
 import ps4_installer
@@ -155,8 +155,8 @@ async def run_cli(query: str):
                     resolved = resolved_list[0]
                     direct_url = resolved.url
                     cookies = resolved.cookies
-                    glog.log(f"URL direta resolvida: {direct_url}", section="download")
-                    print(f"   URL direta: {direct_url[:90]}...")
+                    glog.log(f"URL direta resolvida: {mask_url(direct_url)}", section="download")
+                    print(f"   URL direta: {mask_url(direct_url)}")
                     if cookies:
                         print(f"   Cookies de sessão: {len(cookies)} extraído(s)")
 
@@ -195,10 +195,10 @@ async def run_cli(query: str):
                                     direct_url = resolved.url
                                     cookies = resolved.cookies
                                     glog.log(
-                                        f"Novo link direto resolvido: {direct_url[:80]}...",
+                                        f"Novo link direto resolvido: {mask_url(direct_url)}",
                                         section="download",
                                     )
-                                    print(f"   Novo link direto: {direct_url[:90]}...")
+                                    print(f"   Novo link direto: {mask_url(direct_url)}")
                                 except Exception as e:
                                     glog.log(
                                         f"Falha ao re-resolver link de {name}: {e}",

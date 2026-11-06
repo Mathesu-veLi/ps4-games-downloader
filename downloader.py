@@ -10,7 +10,7 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, urlsplit
 
 from config import DOWNLOAD_DIR, ARIA2C_MAX_CONNECTIONS, ARIA2C_SPLIT
 
@@ -26,6 +26,9 @@ STATUS_REGEX = re.compile(r"status=(\d{3})")
 # Status que indicam servidor ocupado/limitando: o link continua bom, só precisa esperar.
 _TRANSIENT_STATUSES = {429, 502, 503, 504}
 _TRANSIENT_BACKOFF = 15.0  # segundos, multiplicado pelo número da tentativa
+
+_TOKEN_SEGMENT_REGEX = re.compile(r"^[A-Za-z0-9_.~-]{24,}$")
+_URL_IN_TEXT_REGEX = re.compile(r"https?://[^\s'\"]+")
 
 _PROBE_MARK = "__PROBE__"
 _CONTENT_RANGE_REGEX = re.compile(r"^content-range:\s*bytes\s+\d+-\d+/(\d+)", re.I | re.M)
@@ -225,6 +228,43 @@ async def _probe_with_curl(
     return ProbeResult(status=status, final_url=final_url, total_size=total_size)
 
 
+def mask_url(url: str) -> str:
+    """Esconde tokens da URL (segmentos longos do caminho e a query) para uso em logs.
+
+    Links do Akirabox carregam o token de acesso no caminho; o nome do arquivo
+    (com extensão conhecida) é mantido para o log continuar legível.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "<url inválida>"
+    segments = parts.path.split("/")
+    masked = []
+    for segment in segments:
+        is_file = Path(segment).suffix.lower() in _KNOWN_SUFFIXES
+        masked.append("***" if _TOKEN_SEGMENT_REGEX.match(segment) and not is_file else segment)
+    query = "?***" if parts.query else ""
+    return f"{parts.scheme}://{parts.netloc}{'/'.join(masked)}{query}"
+
+
+def _mask_urls_in_text(text: str) -> str:
+    """Aplica mask_url a toda URL que aparecer no texto (ex.: saída do aria2c)."""
+    return _URL_IN_TEXT_REGEX.sub(lambda m: mask_url(m.group(0)), text)
+
+
+def _loggable_cmd(cmd: list[str]) -> str:
+    """Linha de comando sem cookies e com as URLs mascaradas, própria para log."""
+    safe = []
+    for arg in cmd:
+        if arg.startswith("--header=Cookie:"):
+            safe.append("--header=Cookie: ***")
+        elif arg.startswith(("http://", "https://")):
+            safe.append(mask_url(arg))
+        else:
+            safe.append(arg)
+    return " ".join(safe)
+
+
 def _aria2_control_file(output_path: Path) -> Path:
     """Arquivo .aria2 que o aria2c mantém enquanto o download está incompleto.
 
@@ -362,7 +402,7 @@ async def download_file(
         attempt += 1
         if attempt > 1:
             logger.warning(
-                f"Tentativa {attempt}/{max_attempts} para {url} (erro anterior: {last_error})"
+                f"Tentativa {attempt}/{max_attempts} para {mask_url(url)} (erro anterior: {last_error})"
             )
             await asyncio.sleep(retry_delay)
 
@@ -373,7 +413,7 @@ async def download_file(
             cookies if same_host else None,
         )
         logger.info(f"Iniciando download aria2c (tentativa {attempt}) no diretório: {target_dir}")
-        logger.info(f"Comando aria2c: {' '.join(cmd)}")
+        logger.info(f"Comando aria2c: {_loggable_cmd(cmd)}")
         process = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
@@ -387,7 +427,7 @@ async def download_file(
         while True:
             # Verifica se o cancelamento foi solicitado
             if cancel_event is not None and cancel_event.is_set():
-                logger.warning(f"Cancelamento detectado para download de {url}")
+                logger.warning(f"Cancelamento detectado para download de {mask_url(url)}")
                 try:
                     process.kill()
                 except Exception:
@@ -454,7 +494,7 @@ async def download_file(
                 f"Arquivo baixado parece inválido (não é um pacote/arquivo real): {output_path.name}"
             )
             logger.warning(
-                f"Download falhou (tentativa {attempt}): arquivo inválido para {url}"
+                f"Download falhou (tentativa {attempt}): arquivo inválido para {mask_url(url)}"
             )
             try:
                 if output_path.exists():
@@ -474,10 +514,10 @@ async def download_file(
         )
         logger.warning(
             f"Download falhou (tentativa {attempt}): código {process.returncode}"
-            f"{status_txt} para {url}"
+            f"{status_txt} para {mask_url(url)}"
         )
         for error_line in error_lines:
-            logger.warning(f"aria2c: {error_line}")
+            logger.warning(f"aria2c: {_mask_urls_in_text(error_line)}")
 
         # Há progresso retomável: o problema não é o primeiro contato com o servidor.
         # Se o servidor passou a recusar (token expirado no meio do download), um link
@@ -508,7 +548,7 @@ async def download_file(
             probe = await _probe_with_curl(url, referer, cookies)
             logger.info(
                 f"Sonda curl: HTTP {probe.status or 'sem resposta'}; "
-                f"URL final: {probe.final_url[:80]}..."
+                f"URL final: {mask_url(probe.final_url)}"
             )
             if probe.link_dead:
                 raise LinkExpiredError(
@@ -546,7 +586,7 @@ async def download_file(
         if last_error is not None:
             raise last_error from curl_error
         raise DownloadError(
-            f"Download não conseguiu produzir um arquivo válido para {url}", tool="curl"
+            f"Download não conseguiu produzir um arquivo válido para {mask_url(url)}", tool="curl"
         ) from curl_error
 
 
@@ -594,7 +634,7 @@ async def _download_with_curl(
     cmd.append(url)
 
     logger.info(f"Iniciando download curl (fallback) no diretório: {target_dir}")
-    logger.info(f"Comando curl: {' '.join(cmd[:6])} ... {url[:80]}...")
+    logger.info(f"Comando curl: {' '.join(cmd[:6])} ... {mask_url(url)}")
 
     process = await asyncio.create_subprocess_exec(
         *cmd,
@@ -604,7 +644,7 @@ async def _download_with_curl(
 
     while True:
         if cancel_event is not None and cancel_event.is_set():
-            logger.warning(f"Cancelamento detectado para download curl de {url}")
+            logger.warning(f"Cancelamento detectado para download curl de {mask_url(url)}")
             try:
                 process.kill()
             except Exception:
@@ -641,7 +681,7 @@ async def _download_with_curl(
             output_path.unlink()
     except Exception:
         pass
-    raise RuntimeError(f"Download curl não produziu um arquivo válido para {url}")
+    raise RuntimeError(f"Download curl não produziu um arquivo válido para {mask_url(url)}")
 
 
 def _is_valid_downloaded_file(path: Path) -> bool:
