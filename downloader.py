@@ -265,6 +265,28 @@ def _loggable_cmd(cmd: list[str]) -> str:
     return " ".join(safe)
 
 
+def _enforce_expected_size(path: Path, expected: Optional[int]) -> None:
+    """Confere o tamanho final com o que o servidor informou (quando a sonda o obteve).
+
+    Um arquivo de tamanho diferente está truncado ou corrompido: é apagado para que
+    a próxima execução não o trate como baixado.
+    """
+    if expected is None:
+        return
+    actual = path.stat().st_size
+    if actual == expected:
+        return
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    raise DownloadError(
+        f"Tamanho final de {path.name} ({actual} bytes) difere do informado pelo "
+        f"servidor ({expected} bytes); o arquivo foi descartado",
+        tool="aria2c",
+    )
+
+
 def _aria2_control_file(output_path: Path) -> Path:
     """Arquivo .aria2 que o aria2c mantém enquanto o download está incompleto.
 
@@ -395,6 +417,7 @@ async def download_file(
     original_host = urlparse(url).netloc.lower()
     current_url = url
     probed = False
+    expected_size: Optional[int] = None  # tamanho informado pelo servidor (vem da sonda)
 
     max_attempts = max_retries + 1
     attempt = 0
@@ -481,6 +504,7 @@ async def download_file(
         await process.wait()
 
         if process.returncode == 0 and output_path.exists() and _is_valid_downloaded_file(output_path):
+            _enforce_expected_size(output_path, expected_size)
             output_path = _ensure_known_suffix(output_path)
             logger.info(
                 f"Download concluído e validado: {output_path.name} "
@@ -550,6 +574,7 @@ async def download_file(
                 f"Sonda curl: HTTP {probe.status or 'sem resposta'}; "
                 f"URL final: {mask_url(probe.final_url)}"
             )
+            expected_size = probe.total_size
             if probe.link_dead:
                 raise LinkExpiredError(
                     f"Link recusado também pelo curl (HTTP {probe.status}); "
@@ -580,6 +605,7 @@ async def download_file(
             custom_filename=output_name,
             cancel_event=cancel_event,
             cookies=cookies,
+            expected_size=expected_size,
         )
     except Exception as curl_error:
         logger.error(f"Curl fallback também falhou: {curl_error}")
@@ -596,6 +622,7 @@ async def _download_with_curl(
     custom_filename: Optional[str] = None,
     cancel_event: Optional[asyncio.Event] = None,
     cookies: Optional[dict] = None,
+    expected_size: Optional[int] = None,
 ) -> Path:
     """
     Baixa um arquivo utilizando curl como fallback quando o aria2c falha.
@@ -672,6 +699,7 @@ async def _download_with_curl(
         raise RuntimeError(f"O curl finalizou com código de erro {process.returncode}")
 
     if output_path.exists() and _is_valid_downloaded_file(output_path):
+        _enforce_expected_size(output_path, expected_size)
         output_path = _ensure_known_suffix(output_path)
         logger.info(f"Download curl concluído e validado: {output_path.name} ({output_path.stat().st_size / (2**20):.1f} MB)")
         return output_path
