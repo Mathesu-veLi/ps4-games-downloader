@@ -6,6 +6,7 @@ import sys
 import time
 import logging
 import subprocess
+from collections import deque
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import unquote, urlparse
@@ -17,12 +18,33 @@ logger = logging.getLogger(__name__)
 
 PROGRESS_REGEX = re.compile(r"\[#[a-f0-9]+\s+([^\s/]+)/([^\s(]+)\((\d+)%\)\s+.*?DL:([^\s]+)(?:\s+ETA:([^\s\]]+))?")
 
+# O aria2c informa o motivo real da recusa numa linha como
+# "errorCode=22 The response status is not successful. status=403".
+STATUS_REGEX = re.compile(r"status=(\d{3})")
+
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
 
 _KNOWN_SUFFIXES = {".pkg", ".rar", ".zip", ".7z"}
+
+
+class DownloadError(RuntimeError):
+    """Falha de download com a causa já identificada (ferramenta, código e status HTTP)."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        tool: str = "aria2c",
+        exit_code: Optional[int] = None,
+        http_status: Optional[int] = None,
+    ):
+        super().__init__(message)
+        self.tool = tool
+        self.exit_code = exit_code
+        self.http_status = http_status
 
 
 def _safe_filename(name: Optional[str]) -> Optional[str]:
@@ -130,6 +152,7 @@ def _build_aria2c_cmd(
         "-k", "1M",
         "--summary-interval=2",
         "--console-log-level=notice",
+        "--enable-color=false",
         "--file-allocation=none",
         "--allow-overwrite=true",
         "--auto-file-renaming=false",
@@ -252,6 +275,8 @@ async def download_file(
         )
 
         last_update_time = 0
+        http_status: Optional[int] = None
+        error_lines: deque[str] = deque(maxlen=6)
 
         while True:
             # Verifica se o cancelamento foi solicitado
@@ -279,6 +304,13 @@ async def download_file(
             # Apenas diagnóstico; o caminho final é o output_path que definimos com -o.
             if "[NOTICE] Download completo:" in line_str or "[NOTICE] Download complete:" in line_str:
                 logger.info(f"aria2c: {line_str}")
+
+            # Guarda o motivo real de uma eventual falha (status HTTP e linhas de erro).
+            status_match = STATUS_REGEX.search(line_str)
+            if status_match:
+                http_status = int(status_match.group(1))
+            if "[ERROR]" in line_str or "errorCode=" in line_str:
+                error_lines.append(line_str)
 
             # Parse de progresso
             match = PROGRESS_REGEX.search(line_str)
@@ -325,13 +357,21 @@ async def download_file(
                 pass
             continue
 
-        # Código 22 = HTTP 404 (arquivo não encontrado / link expirado)
-        # Código 403 = servidor rejeita (rate-limiting por muitas conexões)
-        # Código 8 = servidor remoto não suporta range / falha de conexão
-        last_error = RuntimeError(f"O aria2c finalizou com código de erro {process.returncode}")
-        logger.warning(
-            f"Download falhou (tentativa {attempt}): código {process.returncode} para {url}"
+        # Código 22 = o servidor respondeu com status HTTP não bem-sucedido
+        # (403, 404, 429, 5xx...); o status real vem na saída do aria2c.
+        status_txt = f" (HTTP {http_status})" if http_status else ""
+        last_error = DownloadError(
+            f"O aria2c finalizou com código de erro {process.returncode}{status_txt}",
+            tool="aria2c",
+            exit_code=process.returncode,
+            http_status=http_status,
         )
+        logger.warning(
+            f"Download falhou (tentativa {attempt}): código {process.returncode}"
+            f"{status_txt} para {url}"
+        )
+        for error_line in error_lines:
+            logger.warning(f"aria2c: {error_line}")
 
     # Fallback: tenta curl quando o aria2c esgotou todas as tentativas.
     # O curl consegue baixar do Akirabox mesmo quando o aria2c recebe 403.
