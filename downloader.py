@@ -7,6 +7,7 @@ import time
 import logging
 import subprocess
 from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import unquote, urlparse
@@ -21,6 +22,10 @@ PROGRESS_REGEX = re.compile(r"\[#[a-f0-9]+\s+([^\s/]+)/([^\s(]+)\((\d+)%\)\s+.*?
 # O aria2c informa o motivo real da recusa numa linha como
 # "errorCode=22 The response status is not successful. status=403".
 STATUS_REGEX = re.compile(r"status=(\d{3})")
+
+_PROBE_MARK = "__PROBE__"
+_CONTENT_RANGE_REGEX = re.compile(r"^content-range:\s*bytes\s+\d+-\d+/(\d+)", re.I | re.M)
+_CONTENT_LENGTH_REGEX = re.compile(r"^content-length:\s*(\d+)", re.I | re.M)
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -131,6 +136,89 @@ def _is_1fichier_share_url(url: str) -> bool:
     if host in {"1fichier.com", "www.1fichier.com"}:
         return True
     return host.endswith(".1fichier.com") and not host.startswith(("c-", "a-", "d-"))
+
+
+class LinkExpiredError(DownloadError):
+    """O servidor recusou o link também para o curl: ele expirou e precisa ser re-resolvido."""
+
+
+@dataclass(frozen=True)
+class ProbeResult:
+    """Resposta do servidor a uma requisição de teste feita com curl."""
+
+    status: int  # 0 = o curl nem chegou a receber uma resposta
+    final_url: str  # URL depois de seguir os redirects
+    total_size: Optional[int] = None
+
+    @property
+    def ok(self) -> bool:
+        return 200 <= self.status < 300
+
+    @property
+    def link_dead(self) -> bool:
+        """Status que significam link expirado ou recusado também para o curl."""
+        return self.status in (401, 403, 404, 410)
+
+
+async def _probe_with_curl(
+    url: str,
+    referer: str,
+    cookies: Optional[dict] = None,
+    timeout: int = 45,
+) -> ProbeResult:
+    """Pergunta ao servidor, só com curl, o que ele responde a este link.
+
+    O curl aborta o GET assim que recebe os cabeçalhos (--max-filesize 1), então
+    nenhum corpo de arquivo é baixado. Serve para separar "o link morreu" de "o
+    servidor recusa o aria2c" e para descobrir a URL final depois dos redirects.
+    """
+    cmd = [
+        "curl", "-sS", "-L",
+        "--max-filesize", "1",
+        "--connect-timeout", "20",
+        "--max-time", str(timeout),
+        "-A", USER_AGENT,
+        "-e", referer,
+        "-H", "Accept: */*",
+        "-D", "-",
+        "-o", os.devnull,
+        "-w", f"\n{_PROBE_MARK} %{{http_code}} %{{url_effective}}\n",
+    ]
+    if cookies:
+        cookie_str = "; ".join(f"{k}={v}" for k, v in cookies.items())
+        cmd.extend(["-H", f"Cookie: {cookie_str}"])
+    cmd.append(url)
+
+    process = None
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await asyncio.wait_for(process.communicate(), timeout=timeout + 10)
+    except (OSError, asyncio.TimeoutError) as e:
+        logger.warning(f"Sonda curl falhou: {e}")
+        if process is not None and process.returncode is None:
+            process.kill()
+        return ProbeResult(status=0, final_url=url)
+
+    text = stdout.decode("utf-8", errors="replace")
+    marks = [line for line in text.splitlines() if line.startswith(_PROBE_MARK)]
+    if not marks:
+        return ProbeResult(status=0, final_url=url)
+
+    parts = marks[-1].split(" ", 2)
+    try:
+        status = int(parts[1])
+    except (IndexError, ValueError):
+        return ProbeResult(status=0, final_url=url)
+    final_url = parts[2].strip() if len(parts) > 2 and parts[2].strip() else url
+
+    # Com redirects há vários blocos de cabeçalhos; vale o da resposta final.
+    sizes = _CONTENT_RANGE_REGEX.findall(text) or _CONTENT_LENGTH_REGEX.findall(text)
+    total_size = int(sizes[-1]) if sizes and int(sizes[-1]) > 0 else None
+    return ProbeResult(status=status, final_url=final_url, total_size=total_size)
 
 
 def _build_aria2c_cmd(
@@ -252,11 +340,17 @@ async def download_file(
 
     tool_name = "aria2c"
     last_error: Optional[Exception] = None
+    original_host = urlparse(url).netloc.lower()
+    current_url = url
+    probed = False
 
-    for attempt in range(1, max_retries + 2):
+    max_attempts = max_retries + 1
+    attempt = 0
+    while attempt < max_attempts:
+        attempt += 1
         if attempt > 1:
             logger.warning(
-                f"Tentativa {attempt}/{max_retries + 1} para {url} (erro anterior: {last_error})"
+                f"Tentativa {attempt}/{max_attempts} para {url} (erro anterior: {last_error})"
             )
             # Fallback: na 6ª tentativa em diante, reduz para 1 conexão
             # para contornar rate-limiting 403 do servidor de download.
@@ -269,8 +363,11 @@ async def download_file(
                 )
             await asyncio.sleep(retry_delay)
 
+        # Os cookies de sessão valem só para o host original (não vão para um CDN).
+        same_host = urlparse(current_url).netloc.lower() == original_host
         cmd = _build_aria2c_cmd(
-            url, target_dir, output_name, max_conn, max_split, referer, cookies
+            current_url, target_dir, output_name, max_conn, max_split, referer,
+            cookies if same_host else None,
         )
         logger.info(f"Iniciando download aria2c (tentativa {attempt}) no diretório: {target_dir}")
         logger.info(f"Comando aria2c: {' '.join(cmd)}")
@@ -378,6 +475,30 @@ async def download_file(
         )
         for error_line in error_lines:
             logger.warning(f"aria2c: {error_line}")
+
+        # Primeira falha: pergunta ao servidor, com curl, o que ele responde a este link.
+        # Isso separa "o link morreu" de "o servidor recusa o aria2c" (o link funciona
+        # para o curl) e revela a URL final depois dos redirects.
+        if not probed:
+            probed = True
+            probe = await _probe_with_curl(url, referer, cookies)
+            logger.info(
+                f"Sonda curl: HTTP {probe.status or 'sem resposta'}; "
+                f"URL final: {probe.final_url[:80]}..."
+            )
+            if probe.link_dead:
+                raise LinkExpiredError(
+                    f"Link recusado também pelo curl (HTTP {probe.status}); "
+                    f"é preciso gerar um novo link",
+                    tool="curl",
+                    http_status=probe.status,
+                )
+            if probe.ok and probe.final_url != current_url:
+                logger.info("O curl chegou ao arquivo; repetindo o aria2c na URL final dos redirects.")
+                current_url = probe.final_url
+                max_attempts += 1  # trocar de URL não gasta uma tentativa
+                continue
+            break
 
     # Fallback: tenta curl quando o aria2c esgotou todas as tentativas.
     # O curl consegue baixar do Akirabox mesmo quando o aria2c recebe 403.
