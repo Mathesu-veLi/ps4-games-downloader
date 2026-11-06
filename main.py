@@ -168,11 +168,11 @@ async def run_cli(query: str):
                         print(f"✅ Arquivo baixado: {downloaded_file}")
                     else:
                         print(f"\n⬇️ Baixando {name} com aria2c...")
-                        # Links do Akirabox são temporários e de uso único;
-                        # se o download falhar (link expirado / 404), re-resolvemos
-                        # um link novo antes de desistir.
-                        max_link_attempts = 2
-                        max_retries_per_link = 3
+                        # O downloader já tenta aria2c (8 conexões), a URL final dos
+                        # redirects e o curl. Só quando o servidor recusa o link também
+                        # para o curl (LinkExpiredError) é que um link novo é resolvido;
+                        # o aria2c retoma de onde parou, pois o nome do arquivo é o mesmo.
+                        max_link_attempts = 4
                         downloaded_file = None
                         link_idx = 0
                         while link_idx < max_link_attempts and downloaded_file is None:
@@ -209,40 +209,22 @@ async def run_cli(query: str):
                                     continue
 
                             try:
-                                # Links akirabox expiram rápido; usa max_retries=0
-                                # para falhar rápido e permitir re-resolução do link.
-                                max_retries_akira = 0 if is_akirabox else 5
                                 downloaded_file = await downloader.download_file(
                                     url=direct_url,
                                     output_dir=game_dir,
                                     cookies=cookies,
-                                    max_retries=max_retries_akira,
                                 )
                                 glog.log(f"Download concluído: {downloaded_file}", section="download")
                                 print(f"✅ Arquivo baixado: {downloaded_file}")
-                            except Exception as e:
-                                error_msg = str(e)
+                            except downloader.LinkExpiredError as e:
                                 glog.log(
-                                    f"Falha no download de {name} "
-                                    f"(link {link_idx + 1}): {error_msg}",
+                                    f"Link de {name} expirado (link {link_idx + 1}): {e}",
                                     section="download", level="WARNING",
                                 )
-                                is_connection_error = any(
-                                    kw in error_msg.lower()
-                                    for kw in (
-                                        "código de erro 22", "código 22", "http 404", "link expirado",
-                                        "servidor não encontrado", "server not found",
-                                        "connection refused", "connection timed out",
-                                        "dns", "name or service not known",
-                                        "unreachable", "timeout",
-                                    )
-                                )
-                                # Se não for erro de conexão ou já esgotou os links,
-                                # levanta a exceção para o bloco externo tratar.
-                                if not is_connection_error or link_idx >= max_link_attempts - 1:
+                                if link_idx >= max_link_attempts - 1:
                                     raise
                                 link_idx += 1
-                                await asyncio.sleep(3)
+                                await asyncio.sleep(5 * link_idx)
 
                 size_mb = downloaded_file.stat().st_size / (2**20) if downloaded_file.exists() else 0
                 glog.log(f"Download concluído: {downloaded_file} ({size_mb:.1f} MB)", section="download")
