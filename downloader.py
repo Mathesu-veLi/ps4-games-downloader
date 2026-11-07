@@ -287,6 +287,24 @@ def _enforce_expected_size(path: Path, expected: Optional[int]) -> None:
     )
 
 
+def _format_size(num: float) -> str:
+    """Formata bytes no estilo do aria2c (ex.: 1.5GiB), para o callback de progresso."""
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if abs(num) < 1024:
+            return f"{num:.0f}{unit}" if unit == "B" else f"{num:.1f}{unit}"
+        num /= 1024
+    return f"{num:.1f}TiB"
+
+
+def _format_eta(seconds: float) -> str:
+    seconds = int(seconds)
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f"{hours}h{minutes}m{secs}s"
+    return f"{minutes}m{secs}s" if minutes else f"{secs}s"
+
+
 def _aria2_control_file(output_path: Path) -> Path:
     """Arquivo .aria2 que o aria2c mantém enquanto o download está incompleto.
 
@@ -606,6 +624,7 @@ async def download_file(
             cancel_event=cancel_event,
             cookies=cookies,
             expected_size=expected_size,
+            progress_callback=progress_callback,
         )
     except Exception as curl_error:
         logger.error(f"Curl fallback também falhou: {curl_error}")
@@ -623,6 +642,7 @@ async def _download_with_curl(
     cancel_event: Optional[asyncio.Event] = None,
     cookies: Optional[dict] = None,
     expected_size: Optional[int] = None,
+    progress_callback: Optional[Callable[..., asyncio.Future | None]] = None,
 ) -> Path:
     """
     Baixa um arquivo utilizando curl como fallback quando o aria2c falha.
@@ -641,6 +661,7 @@ async def _download_with_curl(
 
     cmd = [
         "curl",
+        "-sS",  # sem o medidor de progresso (usa \r e estoura o readline); erros continuam
         "-L",  # segue redirects
         "--fail",  # não salva página de erro HTTP (404/403) como se fosse o arquivo
         "--connect-timeout", "30",
@@ -669,7 +690,29 @@ async def _download_with_curl(
         stderr=asyncio.subprocess.STDOUT
     )
 
+    # O curl não imprime progresso legível: mede-se pelo tamanho do arquivo no disco.
+    last_report = time.monotonic()
+    last_size = output_path.stat().st_size if output_path.exists() else 0
+
     while True:
+        now = time.monotonic()
+        if progress_callback and now - last_report >= 3.0 and output_path.exists():
+            size = output_path.stat().st_size
+            speed_bps = max(size - last_size, 0) / (now - last_report)
+            total = expected_size or 0
+            percent = min(int(size * 100 / total), 100) if total else 0
+            eta = _format_eta((total - size) / speed_bps) if total and speed_bps > 0 else "--"
+            last_report, last_size = now, size
+            try:
+                cb_res = progress_callback(
+                    percent, _format_size(speed_bps), eta,
+                    _format_size(size), _format_size(total) if total else "--", "curl",
+                )
+                if asyncio.iscoroutine(cb_res):
+                    await cb_res
+            except Exception as e:
+                logger.warning(f"Erro no callback de progresso: {e}")
+
         if cancel_event is not None and cancel_event.is_set():
             logger.warning(f"Cancelamento detectado para download curl de {mask_url(url)}")
             try:
