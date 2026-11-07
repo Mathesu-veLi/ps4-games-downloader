@@ -15,6 +15,11 @@ import ps4_installer
 from logger_utils import GameLogger
 
 
+# Pausa base (s) entre re-resoluções de link; cresce a cada novo link recusado.
+# Refazer o Turnstile em sequência rápida pode agravar um bloqueio temporário do IP.
+RE_RESOLVE_DELAY = 60
+
+
 async def run_cli(query: str):
     with GameLogger(query, user_info="CLI") as glog:
         glog.section("Execução via CLI")
@@ -224,7 +229,15 @@ async def run_cli(query: str):
                                 if link_idx >= max_link_attempts - 1:
                                     raise
                                 link_idx += 1
-                                await asyncio.sleep(5 * link_idx)
+                                if e.http_status in (403, 429) and link_idx >= 2:
+                                    glog.log(
+                                        f"Links novos seguem recusados (HTTP {e.http_status}): "
+                                        f"possível bloqueio temporário do IP, não link expirado",
+                                        section="download", level="WARNING",
+                                    )
+                                wait = RE_RESOLVE_DELAY * link_idx
+                                print(f"⏳ Aguardando {wait}s antes de resolver um novo link...")
+                                await asyncio.sleep(wait)
 
                 size_mb = downloaded_file.stat().st_size / (2**20) if downloaded_file.exists() else 0
                 glog.log(f"Download concluído: {downloaded_file} ({size_mb:.1f} MB)", section="download")
