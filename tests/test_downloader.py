@@ -4,6 +4,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,8 +19,8 @@ DATA = b"0123456789abcdef" * (SIZE // 16)
 class FakeHost:
     """Servidor local. `rule(handler, ranged)` devolve um status para recusar, ou None."""
 
-    def __init__(self, rule=None, redirect=False):
-        self.rule, self.redirect = rule, redirect
+    def __init__(self, rule=None, redirect=False, delay=0.0):
+        self.rule, self.redirect, self.delay = rule, redirect, delay
         self.requests: list[tuple[str, str | None]] = []
         host = self
 
@@ -57,7 +58,10 @@ class FakeHost:
                 self.send_header("Accept-Ranges", "bytes")
                 self.end_headers()
                 try:
-                    self.wfile.write(DATA[first:last + 1])
+                    for pos in range(first, last + 1, 262144):
+                        self.wfile.write(DATA[pos:min(pos + 262144, last + 1)])
+                        if host.delay:
+                            time.sleep(host.delay)
                 except OSError:
                     pass
 
@@ -92,9 +96,10 @@ class DownloaderTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.addCleanup(setattr, downloader, "_build_aria2c_cmd", _original_cmd)
         self.addCleanup(setattr, downloader, "_TRANSIENT_BACKOFF", downloader._TRANSIENT_BACKOFF)
+        self.addCleanup(setattr, downloader, "_CURL_PROGRESS_INTERVAL", downloader._CURL_PROGRESS_INTERVAL)
 
     def run_download(self, host):
-        return asyncio.run(downloader.download_file(host.url, output_dir=self.dir))
+        return asyncio.run(downloader.download_file(host.url, output_dir=self.dir, retry_delay=0.1))
 
     def test_aceita_servidor_que_recusa_accept_de_metalink(self):
         rule = lambda h: 403 if "metalink" in h.headers.get("Accept", "") or h.headers.get("Want-Digest") else None
@@ -136,13 +141,52 @@ class DownloaderTests(unittest.TestCase):
         with FakeHost(rule) as host:
             self.assertEqual(self.run_download(host).read_bytes(), DATA)
 
+    def test_curl_reporta_progresso_com_o_total_da_sonda(self):
+        downloader._build_aria2c_cmd = blocks_aria2c
+        downloader._CURL_PROGRESS_INTERVAL = 0.3
+        calls = []
+        rule = lambda h: 403 if "blocked" in h.headers.get("User-Agent", "") else None
+        with FakeHost(rule, delay=0.08) as host:
+            path = asyncio.run(downloader.download_file(
+                host.url, output_dir=self.dir, retry_delay=0.1,
+                progress_callback=lambda *args: calls.append(args)))
+        self.assertEqual(path.read_bytes(), DATA)
+        self.assertTrue(calls, "o curl deveria ter notificado progresso")
+        self.assertEqual(calls[-1][5], "curl")
+        self.assertEqual(calls[-1][4], "8.0MiB")  # total veio da sonda
+
     def test_erro_do_aria2c_traz_o_status_http(self):
         with FakeHost(lambda h: 503) as host:
             downloader._TRANSIENT_BACKOFF = 0.1
             with self.assertRaises(downloader.DownloadError) as ctx:
-                asyncio.run(downloader.download_file(host.url, output_dir=self.dir, max_retries=1))
+                asyncio.run(downloader.download_file(host.url, output_dir=self.dir, max_retries=1, retry_delay=0.1))
             self.assertEqual(ctx.exception.http_status, 503)
             self.assertIn("HTTP 503", str(ctx.exception))
+
+
+class UtilitariosTests(unittest.TestCase):
+    def test_mask_url_esconde_token_e_query_e_mantem_o_nome_do_arquivo(self):
+        token = "e1.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+        masked = downloader.mask_url(f"https://akirabox.com/download/{token}/%5BSPSX%5D-JOGO_UPDATE.pkg?sig=abc")
+        self.assertEqual(masked, "https://akirabox.com/download/***/%5BSPSX%5D-JOGO_UPDATE.pkg?***")
+        self.assertNotIn(token, downloader._mask_urls_in_text(f"URI=https://x.com/d/{token}/a.pkg"))
+
+    def test_log_do_comando_nao_vaza_cookie_nem_token(self):
+        token = "e1.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+        cmd = ["aria2c", "--header=Cookie: sessao=segredo", f"https://x.com/download/{token}/a.pkg"]
+        logged = downloader._loggable_cmd(cmd)
+        self.assertNotIn("segredo", logged)
+        self.assertNotIn(token, logged)
+
+    def test_tamanho_divergente_descarta_o_arquivo(self):
+        path = Path(tempfile.mkdtemp()) / "f.pkg"
+        path.write_bytes(b"x" * 100)
+        downloader._enforce_expected_size(path, None)
+        downloader._enforce_expected_size(path, 100)
+        self.assertTrue(path.exists())
+        with self.assertRaises(downloader.DownloadError):
+            downloader._enforce_expected_size(path, 200)
+        self.assertFalse(path.exists())
 
 
 if __name__ == "__main__":
