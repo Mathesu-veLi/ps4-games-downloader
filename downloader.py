@@ -20,8 +20,9 @@ logger = logging.getLogger(__name__)
 PROGRESS_REGEX = re.compile(r"\[#[a-f0-9]+\s+([^\s/]+)/([^\s(]+)\((\d+)%\)\s+.*?DL:([^\s]+)(?:\s+ETA:([^\s\]]+))?")
 
 # O aria2c informa o motivo real da recusa numa linha como
-# "errorCode=22 The response status is not successful. status=403".
-STATUS_REGEX = re.compile(r"status=(\d{3})")
+# "errorCode=22 The response status is not successful. status=403"
+# (em sistemas em português a mensagem sai como "estado=403").
+STATUS_REGEX = re.compile(r"(?:status|estado)=(\d{3})")
 
 # Status que indicam servidor ocupado/limitando: o link continua bom, só precisa esperar.
 _TRANSIENT_STATUSES = {429, 502, 503, 504}
@@ -306,6 +307,11 @@ def _format_eta(seconds: float) -> str:
     return f"{minutes}m{secs}s" if minutes else f"{secs}s"
 
 
+def _aria2_env() -> dict[str, str]:
+    """Ambiente do aria2c com mensagens em inglês, para o status HTTP ser reconhecido."""
+    return {**os.environ, "LC_ALL": "C", "LANGUAGE": "C"}
+
+
 def _aria2_control_file(output_path: Path) -> Path:
     """Arquivo .aria2 que o aria2c mantém enquanto o download está incompleto.
 
@@ -459,7 +465,8 @@ async def download_file(
         process = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT
+            stderr=asyncio.subprocess.STDOUT,
+            env=_aria2_env(),
         )
 
         last_update_time = 0
