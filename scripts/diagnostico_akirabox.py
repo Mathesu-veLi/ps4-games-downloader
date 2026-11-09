@@ -54,24 +54,46 @@ async def curl_case(url, referer, ua, cookies, accept) -> str:
 
 
 async def aria2_case(cmd: list[str]) -> str:
-    code, out = await run(cmd, ARIA2_SECONDS)
-    if code is None:
-        return "aceito (o download começou; interrompido pelo diagnóstico)"
-    status = re.search(r"status=(\d{3})", out)
+    """Roda o aria2c por poucos segundos; se seguir rodando, o servidor o aceitou."""
+    process = await asyncio.create_subprocess_exec(
+        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+        env=downloader._aria2_env(),
+    )
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + ARIA2_SECONDS
+    lines: list[str] = []
+    progress = ""
+    try:
+        while True:
+            line = await asyncio.wait_for(process.stdout.readline(), max(deadline - loop.time(), 0.01))
+            if not line:
+                break
+            text = line.decode("utf-8", errors="replace").strip()
+            lines.append(text)
+            if "CN:" in text:
+                progress = text
+    except asyncio.TimeoutError:
+        process.kill()
+        await process.wait()
+        detail = re.search(r"CN:(\d+).*?DL:(\S+)", progress)
+        extra = f" - {detail.group(1)} conexões, {detail.group(2)}/s" if detail else ""
+        return "aceito (o download começou; interrompido pelo diagnóstico)" + extra
+    await process.wait()
+    status = downloader.STATUS_REGEX.search("\n".join(lines))
     if status:
-        return f"HTTP {status.group(1)} (aria2c saiu com código {code})"
-    return "concluído" if code == 0 else f"falhou sem status HTTP (código {code})"
+        return f"HTTP {status.group(1)} (aria2c saiu com código {process.returncode})"
+    return "concluído" if process.returncode == 0 else f"falhou sem status HTTP (código {process.returncode})"
 
 
 def aria2_cmd(url, tmp, referer, ua, cookies, browser_like: bool) -> list[str]:
     if browser_like:  # exatamente o que o downloader do projeto envia hoje
         cmd = downloader._build_aria2c_cmd(url, Path(tmp), "diag.bin", 8, 8, referer, cookies)
         cmd = [f"--user-agent={ua}" if a.startswith("--user-agent=") else a for a in cmd]
-        return cmd[:-1] + ["--max-tries=1", "--timeout=20", cmd[-1]]
+        return cmd[:-1] + ["--max-tries=1", "--timeout=20", "--summary-interval=1", cmd[-1]]
     cmd = [  # aria2c "de fábrica": Accept de metalink + Want-Digest
         "aria2c", "-d", tmp, "-o", "diag.bin", "-x", "8", "-s", "8", "--max-tries=1",
         "--connect-timeout=15", "--timeout=20", "--console-log-level=notice",
-        "--enable-color=false", f"--user-agent={ua}", f"--referer={referer}",
+        "--enable-color=false", "--summary-interval=1", f"--user-agent={ua}", f"--referer={referer}",
     ]
     if cookies:
         cmd.append("--header=Cookie: " + "; ".join(f"{k}={v}" for k, v in cookies.items()))
@@ -129,6 +151,19 @@ async def main():
              aria2_cmd(url, tmp, referer, fixed, cookies, True)),
             ("aria2c do projeto | UA do projeto | sem cookies", aria2_cmd(url, tmp, referer, fixed, {}, True)),
         ]
+        # O gateway do Akirabox redireciona para uma URL assinada do CDN: o curl obtém essa URL
+        # e o aria2c é testado direto nela, como o downloader do projeto faz.
+        cdn = await downloader._probe_with_curl(url, referer, cookies)
+        if cdn.ok and cdn.final_url != url:
+            print(f"URL final do CDN (via curl): {downloader.mask_url(cdn.final_url)}\n")
+            aria_cases += [
+                ("aria2c de fábrica | direto na URL do CDN (via curl)",
+                 aria2_cmd(cdn.final_url, tmp, referer, fixed, {}, False)),
+                ("aria2c do projeto | direto na URL do CDN (via curl)",
+                 aria2_cmd(cdn.final_url, tmp, referer, fixed, {}, True)),
+            ]
+        else:
+            print(f"Sem redirect para CDN (curl: HTTP {cdn.status or 'sem resposta'}).\n")
         if args.browser_ua:
             aria_cases += [
                 ("aria2c do projeto | UA do navegador | com cookies",
