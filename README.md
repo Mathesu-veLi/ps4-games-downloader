@@ -77,9 +77,16 @@ LLM_FALLBACK_MODELS=reflection/beam-free,kilo-auto/free
 ## 🚀 Instalação e Uso
 
 ### 1. Pré-requisitos
-* `aria2c`, `unrar`, `7z` (instalados no sistema)
+* `aria2c`, `curl`, `unrar`, `7z` (instalados no sistema)
 * **Navegador** em execução com a extensão Kitsune (funciona com qualquer navegador baseado em Firefox, ex: Zen Browser, Floorp, etc.)
 * `DirectPackageInstaller.Desktop` instalado na máquina
+
+### 1.1 Ambiente Python
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
 
 ### 2. Caminho do DirectPackageInstaller
 O bot precisa saber onde está o executável `DirectPackageInstaller.Desktop`. Você pode configurar no `.env` a variável `DIRECT_PACKAGE_INSTALLER_PATH`.
