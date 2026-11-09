@@ -264,13 +264,21 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         incomplete_pkg_stems = {
             f.stem for f in game_dir.glob("*.aria2")
         }
+        # Arquivos .unfinished (downloads interrompidos pelo engine do 1fichier-dl)
+        unfinished_files = {
+            f.stem for f in game_dir.glob("*.unfinished")
+        }
         existing_pkg_names = [
             f.name.lower() for f in existing_pkgs
-            if f.stem not in incomplete_pkg_stems
+            if f.stem not in incomplete_pkg_stems and f.stem not in unfinished_files
         ]
 
         def _already_downloaded(item_name: str) -> bool:
-            """Verifica se já existe um .pkg baixado para este item."""
+            """Verifica se já existe um .pkg baixado para este item.
+
+            Retorna False se houver sinais de download interrompido (.aria2 ou .unfinished)
+            para forçar o re-download do item.
+            """
             item_lower = item_name.lower()
             for pkg_name in existing_pkg_names:
                 # Para "Jogo Base": qualquer .pkg que não contenha "update" ou "dlc"
@@ -477,7 +485,16 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
 
             size_mb = downloaded_path.stat().st_size / (2**20) if downloaded_path.exists() else 0
             glog.log(f"Download concluído: {downloaded_path} ({size_mb:.1f} MB)", section="download")
-            completed_items.append(f"{item_name} [{server}]")
+            real_name = downloaded_path.stem if downloaded_path else item_name
+            completed_items.append(f"{item_name} - {real_name} [{server}]")
+
+            # Limpa arquivos .unfinished restantes do 1fichier-dl após sucesso
+            for unfinished in game_dir.glob("*.unfinished"):
+                try:
+                    unfinished.unlink()
+                    glog.log(f"Arquivo .unfinished removido: {unfinished.name}", section="download")
+                except Exception:
+                    pass
 
             # Extração e limpeza de RARs se necessário
             await status_msg.edit_text(
