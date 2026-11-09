@@ -19,8 +19,8 @@ DATA = b"0123456789abcdef" * (SIZE // 16)
 class FakeHost:
     """Servidor local. `rule(handler, ranged)` devolve um status para recusar, ou None."""
 
-    def __init__(self, rule=None, redirect=False, delay=0.0):
-        self.rule, self.redirect, self.delay = rule, redirect, delay
+    def __init__(self, rule=None, redirect=False, delay=0.0, signed=False):
+        self.rule, self.redirect, self.delay, self.signed = rule, redirect, delay, signed
         self.requests: list[tuple[str, str | None]] = []
         host = self
 
@@ -45,7 +45,11 @@ class FakeHost:
                     if refused:
                         return self.reply(refused)
                     if host.redirect:
-                        return self.reply(302, Location=f"http://127.0.0.1:{host.port}/cdn/f.pkg?sig=1")
+                        # com signed=True, o gateway emite uma URL "ruim" para quem se parece com o aria2c
+                        sig = "bad" if host.signed and "blocked" in self.headers.get("User-Agent", "") else "ok"
+                        return self.reply(302, Location=f"http://127.0.0.1:{host.port}/cdn/f.pkg?sig={sig}")
+                if self.path.startswith("/cdn/") and "sig=bad" in self.path:
+                    return self.reply(403)
                 first, last = 0, SIZE - 1
                 if rng:
                     start, _, end = rng[6:].partition("-")
@@ -116,6 +120,17 @@ class DownloaderTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), DATA)
             self.assertGreaterEqual(len(host.ranged("/cdn/")), 2)
 
+    def test_akirabox_pre_resolve_o_redirect_com_curl_antes_do_aria2c(self):
+        downloader._build_aria2c_cmd = blocks_aria2c
+        downloader._GATEWAY_HOSTS = ("127.0.0.1",)
+        self.addCleanup(setattr, downloader, "_GATEWAY_HOSTS", downloader._GATEWAY_HOSTS)
+        with FakeHost(redirect=True, signed=True) as host:
+            path = self.run_download(host)
+            self.assertEqual(path.read_bytes(), DATA)
+            # só o curl passou pelo gateway; o aria2c foi direto ao CDN, sem 403 nem retry
+            self.assertEqual(sum(1 for r in host.requests if r[0].startswith("/download/")), 1)
+            self.assertGreaterEqual(len(host.ranged("/cdn/")), 2)
+
     def test_sem_redirect_cai_para_curl(self):
         downloader._build_aria2c_cmd = blocks_aria2c
         rule = lambda h: 403 if "blocked" in h.headers.get("User-Agent", "") else None
@@ -177,6 +192,15 @@ class UtilitariosTests(unittest.TestCase):
         logged = downloader._loggable_cmd(cmd)
         self.assertNotIn("segredo", logged)
         self.assertNotIn(token, logged)
+
+    def test_status_http_e_lido_em_ingles_e_em_portugues(self):
+        for text in ("errorCode=22 The response status is not successful. status=403",
+                     "errorCode=22 O estado da resposta não obteve sucesso. estado=403"):
+            self.assertEqual(downloader.STATUS_REGEX.search(text).group(1), "403")
+
+    def test_aria2c_roda_com_idioma_c(self):
+        env = downloader._aria2_env()
+        self.assertEqual((env["LC_ALL"], env["LANGUAGE"]), ("C", "C"))
 
     def test_tamanho_divergente_descarta_o_arquivo(self):
         path = Path(tempfile.mkdtemp()) / "f.pkg"

@@ -27,6 +27,8 @@ STATUS_REGEX = re.compile(r"(?:status|estado)=(\d{3})")
 # Status que indicam servidor ocupado/limitando: o link continua bom, só precisa esperar.
 _TRANSIENT_STATUSES = {429, 502, 503, 504}
 _TRANSIENT_BACKOFF = 15.0  # segundos, multiplicado pelo número da tentativa
+# Hosts cujo gateway responde com um redirect para uma URL assinada do CDN.
+_GATEWAY_HOSTS = ("akirabox.",)
 _CURL_PROGRESS_INTERVAL = 3.0  # segundos entre notificações de progresso do curl
 
 _TOKEN_SEGMENT_REGEX = re.compile(r"^[A-Za-z0-9_.~-]{24,}$")
@@ -443,6 +445,27 @@ async def download_file(
     current_url = url
     probed = False
     expected_size: Optional[int] = None  # tamanho informado pelo servidor (vem da sonda)
+
+    # O gateway do Akirabox responde com um redirect para uma URL assinada do CDN. Quando é
+    # o próprio aria2c que segue esse redirect, o CDN devolve 403; a URL assinada obtida
+    # pelo curl funciona no aria2c. Por isso o curl resolve o redirect antes e o aria2c
+    # começa direto no CDN, com 8 conexões, sem gastar uma tentativa e uma espera à toa.
+    if any(host in original_host for host in _GATEWAY_HOSTS):
+        pre = await _probe_with_curl(url, referer, cookies)
+        logger.info(
+            f"Pré-resolução com curl: HTTP {pre.status or 'sem resposta'}; "
+            f"URL final: {mask_url(pre.final_url)}"
+        )
+        if pre.link_dead:
+            raise LinkExpiredError(
+                f"Link recusado também pelo curl (HTTP {pre.status}); "
+                f"é preciso gerar um novo link",
+                tool="curl",
+                http_status=pre.status,
+            )
+        if pre.ok and pre.final_url != url:
+            current_url = pre.final_url
+            expected_size = pre.total_size
 
     max_attempts = max_retries + 1
     attempt = 0
