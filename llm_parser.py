@@ -120,7 +120,7 @@ Você deve comparar TODAS as postagens candidatas fornecidas abaixo e escolher A
    - Exemplo clássico real: "Bloodborne Complete Edition" possui a versão CUSA00900 (USA) com dublagem e legendas em PT-BR para o mercado americano, enquanto "Bloodborne Game of The Year Edition" só possui versão europeia (EUR CUSA03173) com dublagem em inglês e apenas legendas em PT. Portanto, a Complete Edition DEVE ser a escolhida!
 2. Se nenhuma das postagens tiver voz em PT-BR, a que tiver LEGENDAS em Português (PT-BR) vence (preferência USA > EUR).
 3. Se houver empate no idioma, escolha a edição mais completa (Complete Edition / GOTY / Deluxe > Standard).
-4. Servidor de Download: SEMPRE dê preferência absoluta para links do servidor AKIRABOX (akirabox.com ou akirabox.to). Se não houver Akirabox, selecione outro disponível (1fichier, VikingFile, etc.).
+4. Servidor de Download: SEMPRE dê preferência absoluta para links do servidor AKIRABOX (akirabox.com ou akirabox.to). O sistema resolve automaticamente a verificação Cloudflare Turnstile, então o Akirabox funciona sem intervenção manual. Se não houver Akirabox, selecione outro disponível (1fichier, VikingFile, etc.).
 
 AVALIAÇÃO INTELIGENTE DE ATUALIZAÇÕES (UPDATES / MODS):
 O console do usuário é um {ps4_model} (hardware base com cooler e APU dimensionados para 30 FPS nos jogos pesados).
