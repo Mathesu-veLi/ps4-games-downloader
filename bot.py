@@ -223,9 +223,12 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
             """
             import re as _re
 
+            # Apenas hosts de arquivo direto. Páginas agregadoras do
+            # downloadgameps3 (inclusive /guide-*) e posts relacionados não
+            # entram na fila: antes elas geravam downloads de outros jogos.
             DOWNLOAD_DOMAINS = (
                 "mediafire.com", "1fichier.com", "vikingfile.com",
-                "downloadgameps3.net", "mega.nz", "uptobox.com",
+                "mega.nz", "uptobox.com", "akirabox.com", "akirabox.to",
             )
 
             links_existentes = set()
@@ -236,12 +239,12 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                 raw_html = page.get("raw_html", "") or ""
                 # Encontra todos os links http(s) dos domínios de download conhecidos
                 for match in _re.finditer(
-                    r'https?://(?:www\.)?(?:mediafire|1fichier|vikingfile|downloadgameps3|mega\.nz|uptobox)\.[a-z0-9./?=&_-]+',
+                    r'https?://(?:www\.)?(?:mediafire|1fichier|vikingfile|akirabox|mega\.nz|uptobox)\.[A-Za-z0-9./?=&_%:-]+',
                     raw_html,
                 ):
-                    url = match.group(0)
-                    # Limpa parâmetros de rastreamento comuns no final
-                    url = url.split('&')[0] if '&' in url else url
+                    url = match.group(0).rstrip(").,;\"'")
+                    # Entidades HTML (&amp;) quebram o link se forem para o aria2c.
+                    url = url.replace("&amp;", "&").replace("&amp", "&")
                     if url not in links_existentes:
                         links_existentes.add(url)
                         server = _server_name(url)
@@ -337,6 +340,40 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
 
         # Ordena por prioridade de servidor (Akirabox primeiro, 1file por último)
         download_queue.sort(key=lambda item: _server_priority(item[1]))
+
+        # Remove URLs duplicadas (a LLM e a extração da página costumam retornar
+        # o mesmo espelho; antes o mesmo arquivo era baixado várias vezes).
+        deduped_queue = []
+        seen_queue_urls: set[str] = set()
+        for item_name, url in download_queue:
+            key = url.rstrip("/")
+            if key in seen_queue_urls:
+                glog.log(f"Espelho duplicado ignorado: {url}", section="download")
+                continue
+            seen_queue_urls.add(key)
+            deduped_queue.append((item_name, url))
+        download_queue = deduped_queue
+
+        # Pastas do Akirabox contêm vários arquivos (/file). Expande cada uma em
+        # itens separados; tratá-las como um único link resultava em 404.
+        expanded_queue = []
+        for item_name, raw_url in download_queue:
+            if "akirabox" in raw_url.lower() and "/folder" in raw_url.lower():
+                glog.log(f"Expandindo pasta Akirabox: {raw_url}", section="download")
+                try:
+                    folder_files = await resolver.resolve_akirabox_folder(raw_url)
+                except Exception as exc:
+                    glog.log(
+                        f"Falha ao expandir pasta Akirabox {raw_url}: {exc}",
+                        section="download", level="WARNING",
+                    )
+                    expanded_queue.append((item_name, raw_url))
+                else:
+                    for file_idx, file_url in enumerate(folder_files, start=1):
+                        expanded_queue.append((f"{item_name}.{file_idx}", file_url))
+            else:
+                expanded_queue.append((item_name, raw_url))
+        download_queue = expanded_queue
 
         glog.section("4. Resolução de links e downloads")
         glog.log_json(
