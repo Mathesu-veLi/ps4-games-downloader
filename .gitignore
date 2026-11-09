@@ -7,3 +7,15 @@ logs/
 *.rar
 *.zip
 *.7z
+
+# Logs e PIDs gerados em execução
+*.log
+*.pid
+
+# Páginas salvas do navegador (referência local)
+*.html
+*_files/
+
+# Estado de ferramentas de agente
+.dsh/
+.mnemon/
