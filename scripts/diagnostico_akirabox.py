@@ -93,7 +93,8 @@ def aria2_cmd(url, tmp, referer, ua, cookies, browser_like: bool) -> list[str]:
     cmd = [  # aria2c "de fábrica": Accept de metalink + Want-Digest
         "aria2c", "-d", tmp, "-o", "diag.bin", "-x", "8", "-s", "8", "--max-tries=1",
         "--connect-timeout=15", "--timeout=20", "--console-log-level=notice",
-        "--enable-color=false", "--summary-interval=1", f"--user-agent={ua}", f"--referer={referer}",
+        "--enable-color=false", "--summary-interval=1", "--file-allocation=none",
+        f"--user-agent={ua}", f"--referer={referer}",
     ]
     if cookies:
         cmd.append("--header=Cookie: " + "; ".join(f"{k}={v}" for k, v in cookies.items()))
