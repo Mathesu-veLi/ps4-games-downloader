@@ -56,3 +56,14 @@ PS4_HEN_VERSION = os.getenv("PS4_HEN_VERSION", "GoldHEN v2.4b18.3")
 # Downloader Settings
 ARIA2C_MAX_CONNECTIONS = int(os.getenv("ARIA2C_MAX_CONNECTIONS", "8"))
 ARIA2C_SPLIT = int(os.getenv("ARIA2C_SPLIT", "8"))
+
+# 1fichier-dl engine (https://github.com/Mathesu-veLi/1fichier-dl.git)
+# Usado para baixar links 1fichier sem depender do navegador (Kitsune/Zen).
+FICHIER_DL_CLI_DIR = Path(os.getenv("FICHIER_DL_CLI_DIR", os.path.expanduser("~/Projects/1fichier-dl-cli")))
+FICHIER_DL_PROXY = os.getenv("FICHIER_DL_PROXY", "")  # ex: socks5h://127.0.0.1:1080 ou http://proxy:port
+FICHIER_DL_PASSWORD = os.getenv("FICHIER_DL_PASSWORD", "")  # senha para arquivos protegidos do 1fichier
+FICHIER_DL_TIMEOUT = int(os.getenv("FICHIER_DL_TIMEOUT", "60"))
+FICHIER_DL_OVERWRITE = os.getenv("FICHIER_DL_OVERWRITE", "false").lower() in ("1", "true", "yes")
+# Quando True, links 1fichier usam o engine do 1fichier-dl (resolve + download em um passo).
+# Quando False, mantém o fluxo atual (Kitsune → aria2c/curl).
+FICHIER_DL_USE_ENGINE = os.getenv("FICHIER_DL_USE_ENGINE", "true").lower() in ("1", "true", "yes")

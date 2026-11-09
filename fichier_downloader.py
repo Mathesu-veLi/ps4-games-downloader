@@ -1,0 +1,231 @@
+"""
+Integração com o 1fichier-dl-cli (https://github.com/Mathesu-veLi/1fichier-dl.git)
+para baixar arquivos de 1fichier sem depender da automação de navegador (Kitsune/Zen).
+
+Usa o engine headless (core.download.engine.Downloader) do 1fichier-dl-cli, que
+resolve o link compartilhado para a URL direta temporária e faz a transferência
+via requests em um único passo. Suporta senha, proxy, retry automático e resume
+de downloads interrompidos (.unfinished).
+
+O clone do 1fichier-dl-cli deve estar em ~/Projects/1fichier-dl-cli (já clonado).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Callable, Optional
+
+import config
+
+# ---------------------------------------------------------------------------
+# Torna o pacote 1fichier-dl-cli importável (clone configurado em config.py)
+# ---------------------------------------------------------------------------
+_FICHIER_CLI_DIR = str(config.FICHIER_DL_CLI_DIR)
+if not os.path.isdir(_FICHIER_CLI_DIR):
+    raise RuntimeError(
+        f"O clone do 1fichier-dl-cli não foi encontrado em '{_FICHIER_CLI_DIR}'. "
+        "Clone o repositório primeiro:\n"
+        f"  git clone https://github.com/Mathesu-veLi/1fichier-dl.git {_FICHIER_CLI_DIR}"
+    )
+if _FICHIER_CLI_DIR not in sys.path:
+    sys.path.insert(0, _FICHIER_CLI_DIR)
+
+from core.download.engine import (  # type: ignore[import-not-found]
+    Downloader,
+    DownloadResult,
+    DownloadReporter,
+    DownloadError,
+    PasswordRequired,
+    IncorrectPassword,
+    LinkUnavailable,
+    DestinationExists,
+    RateLimited,
+    Aria2Unavailable,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class _PipelineProgressReporter(DownloadReporter):
+    """Adapta o reporter do 1fichier-dl ao progress_callback do pipeline.
+
+    O callback recebe (percent, speed, eta, downloaded, total, tool_name),
+    igual ao usado pelo downloader.py (aria2c/curl).
+    """
+
+    def __init__(
+        self,
+        callback: Optional[Callable],
+        item_name: str = "",
+    ) -> None:
+        self.callback = callback
+        self.item_name = item_name
+        self._last_update = 0.0
+
+    def on_status(self, message: str) -> None:
+        logger.info("[1fichier-dl] %s: %s", self.item_name, message)
+
+    def on_progress(self, downloaded: int, total: int, speed: float) -> None:
+        if not self.callback:
+            return
+        now = time.monotonic()
+        is_done = total and downloaded >= total
+        # Throttle: no máximo a cada 3s, exceto quando termina
+        if not is_done and (now - self._last_update) < 3.0:
+            return
+        self._last_update = now
+
+        percent = int(100 * downloaded / total) if total else 0
+        speed_txt = f"{speed / 1024:.1f} KB/s" if speed else "--"
+        eta = "--"
+        if total and speed > 0:
+            eta_seconds = int((total - downloaded) / speed)
+            eta = f"{eta_seconds // 60}m {eta_seconds % 60}s" if eta_seconds >= 60 else f"{eta_seconds}s"
+
+        try:
+            result = self.callback(percent, speed_txt, eta, str(downloaded), str(total), "1fichier-dl")
+            # Se por acaso o callback for uma corrotina, ignoramos (não é o caso do pipeline)
+        except Exception as exc:  # pragma: no cover - callback não deve quebrar o download
+            logger.warning("Erro no callback de progresso (1fichier-dl): %s", exc)
+
+    def on_complete(self, result: DownloadResult) -> None:
+        logger.info(
+            "[1fichier-dl] concluído: %s (%s bytes) em %.1fs",
+            result.path, result.size, result.elapsed,
+        )
+
+
+async def download_1fichier_file(
+    url: str,
+    output_dir: Optional[Path] = None,
+    custom_filename: Optional[str] = None,
+    progress_callback: Optional[Callable] = None,
+    cancel_event: Optional[asyncio.Event] = None,
+    password: Optional[str] = None,
+    proxy: Optional[str] = None,
+    timeout: int = 60,
+    overwrite: bool = False,
+) -> Path:
+    """
+    Baixa um arquivo de 1fichier usando o engine do 1fichier-dl-cli.
+
+    O engine resolve o link compartilhado para a URL direta temporária e faz a
+    transferência em um único passo, sem precisar de navegador (Kitsune/Zen).
+    Suporta senha, proxy, retry automático e resume de downloads interrompidos.
+
+    Retorna o Path do arquivo baixado.
+    """
+    target_dir = output_dir or Path.cwd() / "downloads"
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    item_name = custom_filename or Path(url).name or "arquivo"
+
+    if cancel_event is not None and cancel_event.is_set():
+        raise asyncio.CancelledError("Download cancelado antes de iniciar")
+
+    reporter = _PipelineProgressReporter(progress_callback, item_name)
+
+    downloader = Downloader(
+        output_dir=str(target_dir),
+        timeout=timeout,
+        reporter=reporter,
+        password=password,
+        proxy=proxy,
+        overwrite=overwrite,
+        aria2c=True,  # backend aria2c: múltiplas conexões, suporte a resume (.unfinished)
+        aria2c_path="aria2c",
+        aria2c_connections=config.ARIA2C_MAX_CONNECTIONS,
+    )
+
+    # Downloader.download é síncrono/bloqueante → executa no executor de threads
+    loop = asyncio.get_running_loop()
+
+    def _run() -> DownloadResult:
+        return downloader.download(url, filename=custom_filename)
+
+    try:
+        result: DownloadResult = await loop.run_in_executor(None, _run)
+    except asyncio.CancelledError:
+        raise
+    except PasswordRequired as exc:
+        raise RuntimeError(f"Arquivo 1fichier protegido por senha: {exc}") from exc
+    except IncorrectPassword as exc:
+        raise RuntimeError(f"Senha incorreta para o arquivo 1fichier: {exc}") from exc
+    except RateLimited as exc:
+        raise RuntimeError(f"1fichier está rate-limitando esta conexão: {exc}") from exc
+    except LinkUnavailable as exc:
+        raise RuntimeError(f"Link 1fichier indisponível: {exc}") from exc
+    except DestinationExists as exc:
+        # Arquivo já está completo → retorna o caminho existente
+        logger.info("[1fichier-dl] arquivo já existe: %s", exc)
+        existing_text = str(exc)
+        existing = Path(existing_text.split(" ", 1)[0]) if " " in existing_text else None
+        if existing and existing.exists():
+            return existing
+        return target_dir / (custom_filename or Path(url).name)
+    except DownloadError as exc:
+        raise RuntimeError(f"Falha no 1fichier-dl: {exc}") from exc
+
+    if cancel_event is not None and cancel_event.is_set():
+        try:
+            downloaded_path = Path(result.path)
+            if downloaded_path.exists():
+                downloaded_path.unlink()
+        except Exception:
+            pass
+        raise asyncio.CancelledError("Download cancelado pelo usuário")
+
+    return Path(result.path)
+
+
+async def resolve_1fichier_direct_link(
+    url: str,
+    timeout: int = 30,
+    password: Optional[str] = None,
+    proxy: Optional[str] = None,
+) -> str:
+    """
+    Resolve um link compartilhado do 1fichier para a URL direta de download,
+    sem baixar o arquivo.
+
+    Útil quando se quer manter o aria2c/curl para a transferência. Note que o
+    link direto do 1fichier expira rapidamente, então deve ser usado imediatamente.
+    """
+    from core.download.engine import (  # type: ignore[import-not-found]
+        Downloader,
+        DownloadReporter,
+        normalize_link,
+        get_file_info,
+    )
+
+    url = normalize_link(url)
+
+    class _SilentReporter(DownloadReporter):
+        def on_status(self, message: str) -> None:  # pragma: no cover - apenas log
+            logger.debug("[1fichier-dl resolve] %s", message)
+
+        def on_progress(self, downloaded: int, total: int, speed: float) -> None:
+            pass
+
+        def on_complete(self, result: DownloadResult) -> None:
+            pass
+
+    downloader = Downloader(
+        output_dir=".",
+        timeout=timeout,
+        reporter=_SilentReporter(),
+        password=password,
+        proxy=proxy,
+        overwrite=False,
+        aria2c=False,
+    )
+
+    # _prepare resolve as informações do arquivo e o link direto temporário,
+    # sem efetuar a transferência.
+    _, _, direct_link, _ = downloader._prepare(url)
+    return direct_link
