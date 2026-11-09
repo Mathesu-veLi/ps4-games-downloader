@@ -297,6 +297,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
 
         # Prepara a lista de itens para baixar: (nome, url)
         download_queue = []
+        already_downloaded_items: list[str] = []
         if parsed.game_base_url and _is_valid_http_url(parsed.game_base_url):
             if not _already_downloaded("Jogo Base"):
                 download_queue.append(("Jogo Base", parsed.game_base_url))
@@ -305,6 +306,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                     f"Jogo Base já existe na pasta, pulando download.",
                     section="download",
                 )
+                already_downloaded_items.append("Jogo Base [já baixado]")
         if parsed.update_url and _is_valid_http_url(parsed.update_url):
             update_label = parsed.update_title or "Update"
             if not _already_downloaded(update_label):
@@ -314,6 +316,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                     f"{update_label} já existe na pasta, pulando download.",
                     section="download",
                 )
+                already_downloaded_items.append(f"{update_label} [já baixado]")
         for idx, dlc_url in enumerate(parsed.dlc_urls, start=1):
             if _is_valid_http_url(dlc_url):
                 dlc_label = f"DLC {idx}"
@@ -324,12 +327,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                         f"{dlc_label} já existe na pasta, pulando download.",
                         section="download",
                     )
-
-        # Adiciona links espelho extraídos da página bruta (fallback quando Akirabox falha)
-        links_espelho = _extrair_links_da_pagina(candidate_pages)
-        for nome, url in links_espelho:
-            if _is_valid_http_url(url):
-                download_queue.append((nome, url))
+                    already_downloaded_items.append(f"{dlc_label} [já baixado]")
 
         if not download_queue:
             glog.log("A LLM não retornou nenhum link de download válido para esta versão.")
@@ -350,6 +348,10 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         ordered_pkg_files = []
         failed_items: list[str] = []
         completed_items: list[str] = []
+
+        # Adiciona itens já baixados ao histórico de concluídos
+        for already_item in already_downloaded_items:
+            completed_items.append(already_item)
 
         # 4. Processa cada arquivo da fila
         for item_name, raw_url in download_queue:
