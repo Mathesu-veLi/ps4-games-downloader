@@ -280,15 +280,18 @@ class GameLogger:
         self,
         provider: str,
         model: str,
-        prompt: str,
+        prompt_chars: int,
         response: str,
         duration_ms: Optional[float] = None,
     ) -> None:
-        """Registra o prompt enviado e a resposta bruta recebida da LLM."""
+        """Registra a resposta bruta da LLM e o tamanho do prompt enviado.
+
+        O texto do prompt não é gravado: as instruções fixas só poluíam o log e as
+        postagens candidatas já são registradas, formatadas, na etapa de análise.
+        """
         duration = f" em {duration_ms:.0f} ms" if duration_ms is not None else ""
         self.section(f"LLM: {provider} / {model}{duration}")
-        self.log(f"Prompt enviado ({len(prompt)} caracteres):", section="llm-prompt")
-        self._write(prompt.rstrip() + "\n")
+        self.log(f"Prompt enviado: {prompt_chars} caracteres (texto omitido)", section="llm-prompt")
         self.log(f"Resposta recebida ({len(response)} caracteres):", section="llm-resposta")
         self._write(response.rstrip() + "\n")
 
@@ -338,17 +341,17 @@ def log_event(message: str, section: str = "INFO") -> None:
 def log_llm_exchange(
     provider: str,
     model: str,
-    prompt: str,
+    prompt_chars: int,
     response: str,
     duration_ms: Optional[float] = None,
 ) -> None:
-    """Atalho para registrar uma interação completa com a LLM no log ativo."""
+    """Atalho para registrar uma interação com a LLM no log ativo."""
     game_logger = get_active_logger()
     if game_logger is not None:
         game_logger.log_llm_exchange(
             provider=provider,
             model=model,
-            prompt=prompt,
+            prompt_chars=prompt_chars,
             response=response,
             duration_ms=duration_ms,
         )

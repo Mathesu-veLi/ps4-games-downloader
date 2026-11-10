@@ -7,8 +7,8 @@ from typing import List, Optional, Type, Union
 from pydantic import BaseModel, Field
 
 import config
-from candidates import compact_html_for_llm
-from logger_utils import log_llm_exchange
+from candidates import compact_html_for_llm, format_candidate
+from logger_utils import log_event, log_llm_exchange
 
 logger = logging.getLogger(__name__)
 
@@ -201,16 +201,15 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
     formatted_candidates = []
     for idx, page in enumerate(candidate_pages, start=1):
         compact_html = compact_html_for_llm(page["content_html"])
+        formatted = format_candidate(idx, page["title"], page["url"], compact_html)
         logger.info(
-            f"Candidato {idx}: {page['title']} -> HTML {len(page['content_html'])} "
-            f"caracteres compactado para {len(compact_html)}"
+            f"Candidato {idx} ({page['url']}): HTML {len(page['content_html'])} caracteres "
+            f"-> compactado {len(compact_html)} -> formatado {len(formatted)}"
         )
-        formatted_candidates.append(
-            f"=== POSTAGEM CANDIDATA {idx}: {page['title']} (URL: {page['url']}) ===\n"
-            f"{compact_html}\n"
-        )
+        formatted_candidates.append(formatted)
 
-    candidates_content = "\n\n".join(formatted_candidates)
+    candidates_content = "\n".join(formatted_candidates)
+    log_event(f"Postagens candidatas enviadas à LLM:\n\n{candidates_content}", section="candidatos")
 
     # Instruções condicionais para economizar tokens:
     # - reason_for_choice só é necessário quando há múltiplas versões semelhantes
@@ -275,7 +274,7 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
                 f"Resposta de {actual_model} recebida em {duration_ms:.0f} ms "
                 f"({len(raw_response)} caracteres)."
             )
-            log_llm_exchange(provider_name, actual_model, prompt, raw_response, duration_ms)
+            log_llm_exchange(provider_name, actual_model, len(prompt), raw_response, duration_ms)
 
             clean_json_str = _clean_json_response(raw_response)
             data = json.loads(clean_json_str)
