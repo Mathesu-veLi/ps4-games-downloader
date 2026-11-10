@@ -170,11 +170,10 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                 f"🎯 **Motivo do Update:** {parsed.reason_for_update_choice}\n"
             )
 
-        summary_text += "\n⏳ Iniciando resolução de links e download..."
         await status_msg.edit_text(summary_text, parse_mode="Markdown")
 
         # Prioridade de servidores para download:
-        #   0 = Akirabox (preferido: rápido, links diretos estáveis)
+        #   0 = Akirabox (preferido: links diretos estáveis, Turnstile resolvido automaticamente)
         #   50 = Outros servidores diretos (downloadgameps3, vikingfile, etc.)
         #   99 = 1fichier (última opção: limite de velocidade, requer aguardar)
         _SERVER_PRIORITY = {
@@ -381,6 +380,15 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
             [{"item": item_name, "url": url} for item_name, url in download_queue],
         )
         glog.log(f"Pasta de destino: {game_dir}")
+
+        # Mostra a fila de download na mensagem do Telegram
+        # Só exibe "Iniciando resolução..." se houver itens para baixar
+        if download_queue:
+            summary_text += "\n⏳ Iniciando resolução de links e download...\n\n📋 **Fila de Download:**\n"
+            for item_name, url in download_queue:
+                server = _server_name(url)
+                summary_text += f"• {item_name} [{server}]\n"
+            await status_msg.edit_text(summary_text, parse_mode="Markdown")
 
         ordered_pkg_files = []
         failed_items: list[str] = []
