@@ -165,12 +165,6 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
             f"📦 **Update:** {parsed.update_title or 'Update Selecionado'}\n"
         )
 
-        # Só explica motivo do update se for uma versão modificada/customizada.
-        if parsed.reason_for_update_choice:
-            summary_text += (
-                f"🎯 **Motivo do Update:** {parsed.reason_for_update_choice}\n"
-            )
-
         await status_msg.edit_text(summary_text, parse_mode="Markdown")
 
         # Prioridade de servidores para download:
