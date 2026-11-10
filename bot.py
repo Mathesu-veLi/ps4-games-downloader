@@ -559,7 +559,18 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                 # Resolve um link direto (novo a cada iteração do while)
                 if link_idx == 0 or downloaded_path is None:
                     try:
-                        direct_url = await resolver.resolve_download_url(raw_url)
+                        resolved = await resolver.resolve_download_url(raw_url)
+                        direct_url = resolved.url
+                        resolved_cookies = resolved.cookies
+                    except resolver.ResolverHumanCheckError as e:
+                        # CAPTCHA/Turnstile: nenhuma nova tentativa vai resolver sozinha.
+                        download_error = str(e)
+                        glog.log(
+                            f"Verificação humana necessária para {item_name}: {e}",
+                            section="download", level="ERROR",
+                        )
+                        link_idx = max_link_attempts
+                        continue
                     except Exception as e:
                         download_error = f"resolução falhou: {e}"
                         glog.log(
@@ -710,10 +721,37 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                     if attempt > 1:
                         glog.log(
                             f"Nova tentativa {attempt}/{max_retries_per_link} para {item_name} "
-                            f"(mesmo link, nova requisição aria2c)...",
+                            f"(resolvendo link novo)...",
                             section="download",
                         )
                         await asyncio.sleep(3)
+                        # Links do Akirabox são temporários e de uso único; reutilizar
+                        # o mesmo direct_url nas 5 tentativas garantia 403/404.
+                        try:
+                            resolved = await resolver.resolve_download_url(raw_url)
+                            direct_url = resolved.url
+                            resolved_cookies = resolved.cookies
+                            glog.log(
+                                f"Novo link resolvido (tentativa {attempt}): {direct_url[:100]}",
+                                section="download",
+                            )
+                        except resolver.ResolverHumanCheckError as e:
+                            download_error = str(e)
+                            glog.log(
+                                f"Verificação humana necessária para {item_name}: {e}",
+                                section="download", level="ERROR",
+                            )
+                            link_idx = max_link_attempts
+                            break
+                        except Exception as e:
+                            download_error = f"resolução falhou: {e}"
+                            glog.log(
+                                f"Falha ao resolver novo link de {item_name} "
+                                f"(tentativa {attempt}): {e}",
+                                section="download", level="WARNING",
+                            )
+                            await asyncio.sleep(3)
+                            continue
 
                     # Callback de atualização do progresso no Telegram
                     async def on_progress(percent, speed, eta, downloaded, total, tool_name="aria2c"):
@@ -750,6 +788,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                             progress_callback=on_progress,
                             cancel_event=cancel_event,
                             use_curl=use_curl,
+                            cookies=resolved_cookies,
                         )
                         download_error = None
                         link_ok = True
@@ -762,10 +801,31 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                         )
                         break
                     except Exception as e:
-                        download_error = str(e)
+                        error_msg = str(e)
+                        download_error = error_msg
+                        # Detecta erro de conexão / servidor inacessível
+                        is_connection_error = any(
+                            kw in error_msg.lower()
+                            for kw in (
+                                "servidor não encontrado", "server not found",
+                                "connection refused", "connection timed out",
+                                "dns", "name or service not known",
+                                "unreachable", "timeout",
+                            )
+                        )
+                        if is_connection_error:
+                            glog.log(
+                                f"🚫 Servidor inacessível para {item_name} "
+                                f"(link {link_idx + 1}, tentativa {attempt}/{max_retries_per_link}): {error_msg}",
+                                section="download", level="WARNING",
+                            )
+                            # Marca o link_idx para pular diretamente para o próximo link
+                            # (não faz sentido tentar o mesmo link inacessível várias vezes)
+                            link_idx = max_link_attempts
+                            break
                         glog.log(
                             f"Falha no download do {item_name} "
-                            f"(link {link_idx + 1}, tentativa {attempt}/{max_retries_per_link}): {e}",
+                            f"(link {link_idx + 1}, tentativa {attempt}/{max_retries_per_link}): {error_msg}",
                             section="download", level="WARNING",
                         )
 
