@@ -22,6 +22,7 @@ import extractor
 import fichier_downloader
 import ps4_installer
 from logger_utils import GameLogger
+from telegram_utils import md_escape, safe_edit
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO
@@ -127,12 +128,13 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         if not results:
             glog.log(f"Nenhum jogo encontrado para '{query}'.")
             finish_status = "SEM RESULTADOS"
-            await status_msg.edit_text(f"❌ Nenhum jogo encontrado para a busca: `{query}`.", parse_mode="Markdown")
+            await safe_edit(status_msg, f"❌ Nenhum jogo encontrado para a busca: `{query}`.", parse_mode="Markdown")
             return
 
         glog.log_json("Resultados encontrados", results)
         titles_found = "\n".join(f"• {r['title']}" for r in results)
-        await status_msg.edit_text(
+        await safe_edit(
+            status_msg,
             f"🔍 **{len(results)} candidatos encontrados:**\n{titles_found}\n\n🧠 Comparando edições, idiomas e patches com a LLM...",
             parse_mode="Markdown"
         )
@@ -154,18 +156,18 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                  f"Update: {parsed.update_title or 'nenhum'}")
         finish_summary = f"{parsed.title} ({parsed.cusa})"
 
-        audio_str = ", ".join(parsed.audio_languages) if parsed.audio_languages else "Não especificado"
-        sub_str = ", ".join(parsed.subtitle_languages) if parsed.subtitle_languages else "Não especificado"
+        audio_str = md_escape(", ".join(parsed.audio_languages)) if parsed.audio_languages else "Não especificado"
+        sub_str = md_escape(", ".join(parsed.subtitle_languages)) if parsed.subtitle_languages else "Não especificado"
 
         summary_text = (
-            f"🎮 **Versão Selecionada:** {parsed.title}\n"
-            f"🆔 **CUSA:** `{parsed.cusa}` | **Região:** {parsed.region}\n"
+            f"🎮 **Versão Selecionada:** {md_escape(parsed.title)}\n"
+            f"🆔 **CUSA:** `{parsed.cusa}` | **Região:** {md_escape(parsed.region)}\n"
             f"🗣️ **Áudio:** {audio_str}\n"
             f"💬 **Legendas:** {sub_str}\n"
-            f"📦 **Update:** {parsed.update_title or 'Update Selecionado'}\n"
+            f"📦 **Update:** {md_escape(parsed.update_title or 'Update Selecionado')}\n"
         )
 
-        await status_msg.edit_text(summary_text, parse_mode="Markdown")
+        await safe_edit(status_msg, summary_text, parse_mode="Markdown")
 
         # Prioridade de servidores para download:
         #   0 = Akirabox (preferido: links diretos estáveis, Turnstile resolvido automaticamente)
@@ -340,7 +342,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         if not download_queue:
             glog.log("A LLM não retornou nenhum link de download válido para esta versão.")
             finish_status = "SEM LINKS"
-            await status_msg.edit_text("❌ Nenhum link de download pôde ser extraído para esta versão.")
+            await safe_edit(status_msg, "❌ Nenhum link de download pôde ser extraído para esta versão.")
             return
 
         # Ordena por prioridade de servidor (Akirabox primeiro, 1file por último)
@@ -393,8 +395,8 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
             summary_text += "\n⏳ Iniciando resolução de links e download...\n\n📋 **Fila de Download:**\n"
             for item_name, url in download_queue:
                 server = _server_name(url)
-                summary_text += f"• {item_name} [{server}]\n"
-            await status_msg.edit_text(summary_text, parse_mode="Markdown")
+                summary_text += f"• {md_escape(f'{item_name} [{server}]')}\n"
+            await safe_edit(status_msg, summary_text, parse_mode="Markdown")
 
         ordered_pkg_files = []
         failed_items: list[str] = []
@@ -413,7 +415,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
             # Histórico de itens já concluídos
             history = ""
             if completed_items:
-                history = "\n".join(f"✓ Concluído: {c}" for c in completed_items) + "\n\n"
+                history = "\n".join(f"✓ Concluído: {md_escape(c)}" for c in completed_items) + "\n\n"
 
             # Evento de cancelamento para este download
             cancel_event = asyncio.Event()
@@ -466,7 +468,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                             text = (
                                 f"{summary_text}\n\n"
                                 f"{history}"
-                                f"⬇️ **Baixando {item_name}** [{server}] ({tool_name}) (link {link_idx + 1}):\n"
+                                f"⬇️ **Baixando {md_escape(item_name)}** [{server}] ({tool_name}) (link {link_idx + 1}):\n"
                                 f"📊 Progresso: `{percent}%` ({downloaded} / {total})\n"
                                 f"⚡ Velocidade: `{speed}` | ⏳ Restante: `{eta}`"
                             )
@@ -477,14 +479,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                                 )]
                             ]
                             reply_markup = InlineKeyboardMarkup(keyboard)
-                            try:
-                                await status_msg.edit_text(
-                                    text, parse_mode="Markdown", reply_markup=reply_markup
-                                )
-                            except Exception as e:
-                                logger.warning(
-                                    f"Falha ao editar mensagem com botão cancelar: {e}"
-                                )
+                            await safe_edit(status_msg, text, parse_mode="Markdown", reply_markup=reply_markup)
 
                         try:
                             downloaded_path = await fichier_downloader.download_1fichier_file(
@@ -617,7 +612,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                             text = (
                                 f"{summary_text}\n\n"
                                 f"{history}"
-                                f"⬇️ **Baixando {item_name}** [{server}] ({tool_name}) (link {link_idx + 1}):\n"
+                                f"⬇️ **Baixando {md_escape(item_name)}** [{server}] ({tool_name}) (link {link_idx + 1}):\n"
                                 f"📊 Progresso: `{percent}%` ({downloaded} / {total})\n"
                                 f"⚡ Velocidade: `{speed}` | ⏳ Restante: `{eta}`"
                             )
@@ -628,14 +623,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                                 )]
                             ]
                             reply_markup = InlineKeyboardMarkup(keyboard)
-                            try:
-                                await status_msg.edit_text(
-                                    text, parse_mode="Markdown", reply_markup=reply_markup
-                                )
-                            except Exception as e:
-                                logger.warning(
-                                    f"Falha ao editar mensagem com botão cancelar: {e}"
-                                )
+                            await safe_edit(status_msg, text, parse_mode="Markdown", reply_markup=reply_markup)
 
                         try:
                             downloaded_path = await fichier_downloader.download_1fichier_file(
@@ -753,7 +741,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                         text = (
                             f"{summary_text}\n\n"
                             f"{history}"
-                            f"⬇️ **Baixando {item_name}** [{server}] ({tool_name}) (link {link_idx + 1}):\n"
+                            f"⬇️ **Baixando {md_escape(item_name)}** [{server}] ({tool_name}) (link {link_idx + 1}):\n"
                             f"📊 Progresso: `{percent}%` ({downloaded} / {total})\n"
                             f"⚡ Velocidade: `{speed}` | ⏳ Restante: `{eta}`"
                         )
@@ -764,14 +752,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                             )]
                         ]
                         reply_markup = InlineKeyboardMarkup(keyboard)
-                        try:
-                            await status_msg.edit_text(
-                                text, parse_mode="Markdown", reply_markup=reply_markup
-                            )
-                        except Exception as e:
-                            logger.warning(
-                                f"Falha ao editar mensagem com botão cancelar: {e}"
-                            )
+                        await safe_edit(status_msg, text, parse_mode="Markdown", reply_markup=reply_markup)
 
                     try:
                         # 1fichier requer curl (aria2c recebe 410/Gone)
@@ -850,8 +831,9 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                     pass
 
             # Extração e limpeza de RARs se necessário
-            await status_msg.edit_text(
-                f"{summary_text}\n\n{history}📦 Processando/extraindo **{item_name}** [{server}]...",
+            await safe_edit(
+                status_msg,
+                f"{summary_text}\n\n{history}📦 Processando/extraindo **{md_escape(item_name)}** [{server}]...",
                 parse_mode="Markdown"
             )
             pkgs = await extractor.extract_and_cleanup(downloaded_path, parsed.archive_password)
@@ -864,8 +846,9 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
 
         if not ordered_pkg_files:
             glog.log("Nenhum arquivo pôde ser baixado.", section="download", level="ERROR")
-            failed_detail = "\n".join(f"• {item}" for item in failed_items)
-            await status_msg.edit_text(
+            failed_detail = "\n".join(f"• {md_escape(item)}" for item in failed_items)
+            await safe_edit(
+                status_msg,
                 f"{summary_text}\n\n❌ **Não foi possível baixar nenhum arquivo.**\n"
                 f"Motivos:\n{failed_detail}\n\n"
                 f"Tente novamente mais tarde ou escolha outro jogo.",
@@ -876,7 +859,8 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
 
         # 5. Instalação no PS4
         glog.section("5. Instalação no PS4")
-        await status_msg.edit_text(
+        await safe_edit(
+            status_msg,
             f"{summary_text}\n\n✅ Todos os arquivos foram baixados e extraídos!\n🕹️ Verificando conexão com o PS4...",
             parse_mode="Markdown"
         )
@@ -894,7 +878,8 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
             keyboard = [[InlineKeyboardButton("🎮 Já liguei o PS4, instalar agora!", callback_data=f"install_{user.id}")]]
             reply_markup = InlineKeyboardMarkup(keyboard)
             finish_status = "AGUARDANDO PS4"
-            await status_msg.edit_text(
+            await safe_edit(
+                status_msg,
                 f"{summary_text}\n\n"
                 f"⚠️ **O PS4 ({config.PS4_IP}) está desligado ou inacessível no momento.**\n\n"
                 f"Os arquivos `.pkg` estão salvos e prontos em:\n`{game_dir}`\n\n"
@@ -913,7 +898,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         glog.log_error("bot", e)
         logger.exception("Erro durante processamento do jogo")
         if status_msg:
-            await status_msg.edit_text(f"❌ Ocorreu um erro: `{str(e)}`", parse_mode="Markdown")
+            await safe_edit(status_msg, f"❌ Ocorreu um erro: `{str(e).replace(chr(96), chr(39))}`", parse_mode="Markdown")
 
     finally:
         glog.finish(status=finish_status, summary=finish_summary)
@@ -935,7 +920,8 @@ async def run_ps4_installation(
             size_mb = pkg.stat().st_size / (2**20) if pkg.exists() else 0
             glog.log(f"Enviando {idx}/{len(pkgs)}: {pkg.name} ({size_mb:.1f} MB)", section="ps4")
 
-        await status_msg.edit_text(
+        await safe_edit(
+            status_msg,
             f"🚀 **Enviando para o PS4 ({idx}/{len(pkgs)}):**\n`{pkg.name}`\n\nAguarde...",
             parse_mode="Markdown"
         )
@@ -943,7 +929,8 @@ async def run_ps4_installation(
         if glog:
             glog.log(f"Resultado do envio de {pkg.name}: {'sucesso' if success else 'aviso/erro'}", section="ps4")
         if not success:
-            await status_msg.edit_text(
+            await safe_edit(
+                status_msg,
                 f"⚠️ O DirectPackageInstaller retornou um aviso ao enviar `{pkg.name}`. Verifique a tela do PS4.",
                 parse_mode="Markdown"
             )
@@ -952,7 +939,8 @@ async def run_ps4_installation(
     if glog:
         glog.log(f"Todos os {len(pkgs)} PKGs foram transmitidos para o PS4.", section="ps4")
 
-    await status_msg.edit_text(
+    await safe_edit(
+        status_msg,
         f"🎉 **Instalação disparada com sucesso!**\n\n"
         f"O jogo **{game_title}** ({len(pkgs)} arquivos) foi transmitido para o PS4.\n"
         f"Acompanhe o término da instalação na tela de downloads do console.",
