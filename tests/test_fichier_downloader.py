@@ -95,11 +95,22 @@ class FichierDownloaderTests(unittest.TestCase):
         calls = []
 
         async def on_progress(percent, speed, eta, downloaded, total, tool_name):
-            calls.append((percent, tool_name))
+            calls.append((percent, speed, downloaded, total, tool_name))
 
         self.download(progress_callback=on_progress)
         self.assertTrue(calls, "o progresso nunca chegou ao callback assíncrono")
-        self.assertEqual(calls[-1], (100, "1fichier-dl"))
+        self.assertEqual(calls[-1][0], 100)
+        self.assertEqual(calls[-1][4], "1fichier-dl")
+
+    def test_progresso_chega_em_unidades_legiveis(self):
+        self.use_stub_engine()
+        calls = []
+
+        async def on_progress(percent, speed, eta, downloaded, total, tool_name):
+            calls.append((speed, downloaded, total))
+
+        self.download(progress_callback=on_progress)
+        self.assertEqual(calls[-1], ("512B", "2.0KiB", "2.0KiB"))
 
 
 if __name__ == "__main__":

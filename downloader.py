@@ -291,7 +291,7 @@ def _enforce_expected_size(path: Path, expected: Optional[int]) -> None:
     )
 
 
-def _format_size(num: float) -> str:
+def format_size(num: float) -> str:
     """Formata bytes no estilo do aria2c (ex.: 1.5GiB), para o callback de progresso."""
     for unit in ("B", "KiB", "MiB", "GiB"):
         if abs(num) < 1024:
@@ -300,7 +300,7 @@ def _format_size(num: float) -> str:
     return f"{num:.1f}TiB"
 
 
-def _format_eta(seconds: float) -> str:
+def format_eta(seconds: float) -> str:
     seconds = int(seconds)
     hours, rest = divmod(seconds, 3600)
     minutes, secs = divmod(rest, 60)
@@ -732,12 +732,12 @@ async def _download_with_curl(
             speed_bps = max(size - last_size, 0) / (now - last_report)
             total = expected_size or 0
             percent = min(int(size * 100 / total), 100) if total else 0
-            eta = _format_eta((total - size) / speed_bps) if total and speed_bps > 0 else "--"
+            eta = format_eta((total - size) / speed_bps) if total and speed_bps > 0 else "--"
             last_report, last_size = now, size
             try:
                 cb_res = progress_callback(
-                    percent, _format_size(speed_bps), eta,
-                    _format_size(size), _format_size(total) if total else "--", "curl",
+                    percent, format_size(speed_bps), eta,
+                    format_size(size), format_size(total) if total else "--", "curl",
                 )
                 if asyncio.iscoroutine(cb_res):
                     await cb_res

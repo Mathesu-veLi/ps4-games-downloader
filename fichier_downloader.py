@@ -83,15 +83,17 @@ class _ProgressAdapter:
             return
         self._last_update = now
 
+        # Import tardio: o downloader.py importa este módulo.
+        from downloader import format_eta, format_size
+
         percent = int(100 * downloaded / total) if total else 0
-        speed_txt = f"{speed / 1024:.1f} KB/s" if speed else "--"
-        eta = "--"
-        if total and speed > 0:
-            eta_seconds = int((total - downloaded) / speed)
-            eta = f"{eta_seconds // 60}m {eta_seconds % 60}s" if eta_seconds >= 60 else f"{eta_seconds}s"
+        speed_txt = format_size(speed) if speed else "--"
+        eta = format_eta((total - downloaded) / speed) if total and speed > 0 else "--"
 
         try:
-            outcome = self.callback(percent, speed_txt, eta, str(downloaded), str(total), "1fichier-dl")
+            outcome = self.callback(
+                percent, speed_txt, eta, format_size(downloaded), format_size(total) if total else "--", "1fichier-dl"
+            )
             # O engine roda numa thread; o callback do bot é assíncrono e precisa rodar no loop.
             if asyncio.iscoroutine(outcome) and self.loop is not None:
                 self.pending.append(asyncio.run_coroutine_threadsafe(outcome, self.loop))
