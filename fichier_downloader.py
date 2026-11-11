@@ -22,36 +22,36 @@ from typing import Callable, Optional
 
 import config
 
-# ---------------------------------------------------------------------------
-# Torna o pacote 1fichier-dl-cli importável (clone configurado em config.py)
-# ---------------------------------------------------------------------------
-_FICHIER_CLI_DIR = str(config.FICHIER_DL_CLI_DIR)
-if not os.path.isdir(_FICHIER_CLI_DIR):
-    raise RuntimeError(
-        f"O clone do 1fichier-dl-cli não foi encontrado em '{_FICHIER_CLI_DIR}'. "
-        "Clone o repositório primeiro:\n"
-        f"  git clone https://github.com/Mathesu-veLi/1fichier-dl.git {_FICHIER_CLI_DIR}"
-    )
-if _FICHIER_CLI_DIR not in sys.path:
-    sys.path.insert(0, _FICHIER_CLI_DIR)
-
-from core.download.engine import (  # type: ignore[import-not-found]
-    Downloader,
-    DownloadResult,
-    DownloadReporter,
-    DownloadError,
-    PasswordRequired,
-    IncorrectPassword,
-    LinkUnavailable,
-    DestinationExists,
-    RateLimited,
-    Aria2Unavailable,
-)
-
 logger = logging.getLogger(__name__)
 
+_engine = None
 
-class _PipelineProgressReporter(DownloadReporter):
+
+def _load_engine():
+    """Importa o engine do 1fichier-dl-cli só na primeira necessidade.
+
+    O clone é opcional: sem ele falham apenas os downloads via 1fichier-dl (com uma
+    mensagem clara); o resto do pipeline continua funcionando.
+    """
+    global _engine
+    if _engine is not None:
+        return _engine
+    cli_dir = str(config.FICHIER_DL_CLI_DIR)
+    if not os.path.isdir(cli_dir):
+        raise RuntimeError(
+            f"O clone do 1fichier-dl-cli não foi encontrado em '{cli_dir}'. "
+            "Clone o repositório primeiro:\n"
+            f"  git clone https://github.com/Mathesu-veLi/1fichier-dl.git {cli_dir}"
+        )
+    if cli_dir not in sys.path:
+        sys.path.insert(0, cli_dir)
+    import core.download.engine as engine  # type: ignore[import-not-found]
+
+    _engine = engine
+    return engine
+
+
+class _ProgressAdapter:
     """Adapta o reporter do 1fichier-dl ao progress_callback do pipeline.
 
     O callback recebe (percent, speed, eta, downloaded, total, tool_name),
@@ -93,11 +93,20 @@ class _PipelineProgressReporter(DownloadReporter):
         except Exception as exc:  # pragma: no cover - callback não deve quebrar o download
             logger.warning("Erro no callback de progresso (1fichier-dl): %s", exc)
 
-    def on_complete(self, result: DownloadResult) -> None:
+    def on_complete(self, result) -> None:
         logger.info(
             "[1fichier-dl] concluído: %s (%s bytes) em %.1fs",
             result.path, result.size, result.elapsed,
         )
+
+
+def _make_reporter(engine, callback: Optional[Callable], item_name: str):
+    """Cria o reporter herdando de DownloadReporter, que só existe depois do import tardio."""
+
+    class _Reporter(_ProgressAdapter, engine.DownloadReporter):
+        pass
+
+    return _Reporter(callback, item_name)
 
 
 async def download_1fichier_file(
@@ -120,6 +129,7 @@ async def download_1fichier_file(
 
     Retorna o Path do arquivo baixado.
     """
+    engine = _load_engine()
     target_dir = output_dir or Path.cwd() / "downloads"
     target_dir.mkdir(parents=True, exist_ok=True)
 
@@ -128,9 +138,9 @@ async def download_1fichier_file(
     if cancel_event is not None and cancel_event.is_set():
         raise asyncio.CancelledError("Download cancelado antes de iniciar")
 
-    reporter = _PipelineProgressReporter(progress_callback, item_name)
+    reporter = _make_reporter(engine, progress_callback, item_name)
 
-    downloader = Downloader(
+    downloader = engine.Downloader(
         output_dir=str(target_dir),
         timeout=timeout,
         reporter=reporter,
@@ -145,22 +155,22 @@ async def download_1fichier_file(
     # Downloader.download é síncrono/bloqueante → executa no executor de threads
     loop = asyncio.get_running_loop()
 
-    def _run() -> DownloadResult:
+    def _run():
         return downloader.download(url, filename=custom_filename)
 
     try:
-        result: DownloadResult = await loop.run_in_executor(None, _run)
+        result = await loop.run_in_executor(None, _run)
     except asyncio.CancelledError:
         raise
-    except PasswordRequired as exc:
+    except engine.PasswordRequired as exc:
         raise RuntimeError(f"Arquivo 1fichier protegido por senha: {exc}") from exc
-    except IncorrectPassword as exc:
+    except engine.IncorrectPassword as exc:
         raise RuntimeError(f"Senha incorreta para o arquivo 1fichier: {exc}") from exc
-    except RateLimited as exc:
+    except engine.RateLimited as exc:
         raise RuntimeError(f"1fichier está rate-limitando esta conexão: {exc}") from exc
-    except LinkUnavailable as exc:
+    except engine.LinkUnavailable as exc:
         raise RuntimeError(f"Link 1fichier indisponível: {exc}") from exc
-    except DestinationExists as exc:
+    except engine.DestinationExists as exc:
         # Arquivo já está completo → retorna o caminho existente
         logger.info("[1fichier-dl] arquivo já existe: %s", exc)
         existing_text = str(exc)
@@ -168,7 +178,7 @@ async def download_1fichier_file(
         if existing and existing.exists():
             return existing
         return target_dir / (custom_filename or Path(url).name)
-    except DownloadError as exc:
+    except engine.DownloadError as exc:
         raise RuntimeError(f"Falha no 1fichier-dl: {exc}") from exc
 
     if cancel_event is not None and cancel_event.is_set():
@@ -196,26 +206,20 @@ async def resolve_1fichier_direct_link(
     Útil quando se quer manter o aria2c/curl para a transferência. Note que o
     link direto do 1fichier expira rapidamente, então deve ser usado imediatamente.
     """
-    from core.download.engine import (  # type: ignore[import-not-found]
-        Downloader,
-        DownloadReporter,
-        normalize_link,
-        get_file_info,
-    )
+    engine = _load_engine()
+    url = engine.normalize_link(url)
 
-    url = normalize_link(url)
-
-    class _SilentReporter(DownloadReporter):
+    class _SilentReporter(engine.DownloadReporter):
         def on_status(self, message: str) -> None:  # pragma: no cover - apenas log
             logger.debug("[1fichier-dl resolve] %s", message)
 
         def on_progress(self, downloaded: int, total: int, speed: float) -> None:
             pass
 
-        def on_complete(self, result: DownloadResult) -> None:
+        def on_complete(self, result) -> None:
             pass
 
-    downloader = Downloader(
+    downloader = engine.Downloader(
         output_dir=".",
         timeout=timeout,
         reporter=_SilentReporter(),
