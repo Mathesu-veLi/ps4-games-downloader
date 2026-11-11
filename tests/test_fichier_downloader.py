@@ -90,6 +90,17 @@ class FichierDownloaderTests(unittest.TestCase):
         self.assertEqual(path.name, "jogo.pkg")
         self.assertEqual(path.stat().st_size, 2048)
 
+    def test_callback_assincrono_do_bot_roda_no_loop_mesmo_com_engine_em_thread(self):
+        self.use_stub_engine()
+        calls = []
+
+        async def on_progress(percent, speed, eta, downloaded, total, tool_name):
+            calls.append((percent, tool_name))
+
+        self.download(progress_callback=on_progress)
+        self.assertTrue(calls, "o progresso nunca chegou ao callback assíncrono")
+        self.assertEqual(calls[-1], (100, "1fichier-dl"))
+
 
 if __name__ == "__main__":
     unittest.main()

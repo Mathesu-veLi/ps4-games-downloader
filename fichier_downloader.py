@@ -62,9 +62,12 @@ class _ProgressAdapter:
         self,
         callback: Optional[Callable],
         item_name: str = "",
+        loop: Optional[asyncio.AbstractEventLoop] = None,
     ) -> None:
         self.callback = callback
         self.item_name = item_name
+        self.loop = loop
+        self.pending: list = []  # callbacks assíncronos agendados no loop do bot
         self._last_update = 0.0
 
     def on_status(self, message: str) -> None:
@@ -88,8 +91,10 @@ class _ProgressAdapter:
             eta = f"{eta_seconds // 60}m {eta_seconds % 60}s" if eta_seconds >= 60 else f"{eta_seconds}s"
 
         try:
-            result = self.callback(percent, speed_txt, eta, str(downloaded), str(total), "1fichier-dl")
-            # Se por acaso o callback for uma corrotina, ignoramos (não é o caso do pipeline)
+            outcome = self.callback(percent, speed_txt, eta, str(downloaded), str(total), "1fichier-dl")
+            # O engine roda numa thread; o callback do bot é assíncrono e precisa rodar no loop.
+            if asyncio.iscoroutine(outcome) and self.loop is not None:
+                self.pending.append(asyncio.run_coroutine_threadsafe(outcome, self.loop))
         except Exception as exc:  # pragma: no cover - callback não deve quebrar o download
             logger.warning("Erro no callback de progresso (1fichier-dl): %s", exc)
 
@@ -100,13 +105,13 @@ class _ProgressAdapter:
         )
 
 
-def _make_reporter(engine, callback: Optional[Callable], item_name: str):
+def _make_reporter(engine, callback: Optional[Callable], item_name: str, loop):
     """Cria o reporter herdando de DownloadReporter, que só existe depois do import tardio."""
 
     class _Reporter(_ProgressAdapter, engine.DownloadReporter):
         pass
 
-    return _Reporter(callback, item_name)
+    return _Reporter(callback, item_name, loop)
 
 
 async def download_1fichier_file(
@@ -138,7 +143,8 @@ async def download_1fichier_file(
     if cancel_event is not None and cancel_event.is_set():
         raise asyncio.CancelledError("Download cancelado antes de iniciar")
 
-    reporter = _make_reporter(engine, progress_callback, item_name)
+    loop = asyncio.get_running_loop()
+    reporter = _make_reporter(engine, progress_callback, item_name, loop)
 
     downloader = engine.Downloader(
         output_dir=str(target_dir),
@@ -153,13 +159,13 @@ async def download_1fichier_file(
     )
 
     # Downloader.download é síncrono/bloqueante → executa no executor de threads
-    loop = asyncio.get_running_loop()
-
     def _run():
         return downloader.download(url, filename=custom_filename)
 
     try:
         result = await loop.run_in_executor(None, _run)
+        # Garante que as últimas atualizações de progresso foram entregues antes de seguir.
+        await asyncio.gather(*(asyncio.wrap_future(f) for f in reporter.pending), return_exceptions=True)
     except asyncio.CancelledError:
         raise
     except engine.PasswordRequired as exc:
