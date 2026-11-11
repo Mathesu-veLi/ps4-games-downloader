@@ -1,23 +1,15 @@
 import argparse
 import asyncio
 import logging
-from pathlib import Path
 
 import config
 import catalog
 import llm_parser
 import resolver
-import downloader
-from downloader import _safe_filename, mask_url
 import extractor
-import fichier_downloader
+import item_downloader
 import ps4_installer
 from logger_utils import GameLogger
-
-
-# Pausa base (s) entre re-resoluções de link; cresce a cada novo link recusado.
-# Refazer o Turnstile em sequência rápida pode agravar um bloqueio temporário do IP.
-RE_RESOLVE_DELAY = 60
 
 
 async def run_cli(query: str):
@@ -120,125 +112,14 @@ async def run_cli(query: str):
             glog.log(f"Processando item: {name}", section="download")
             glog.log(f"URL original: {raw_url}", section="download")
 
-            # Links 1fichier usam o engine do 1fichier-dl (resolve + download em um passo,
-            # sem depender do navegador Kitsune/Zen)
-            use_fichier_engine = "1fichier" in raw_url.lower() and config.FICHIER_DL_USE_ENGINE
-
             try:
-                if use_fichier_engine:
-                    print(f"\n📥 Baixando {name} com o engine 1fichier-dl...")
-                    print(f"   URL original: {raw_url}")
-                    downloaded_file = await fichier_downloader.download_1fichier_file(
-                        url=raw_url,
-                        output_dir=game_dir,
-                        # A senha do .env tem prioridade; senão usa a senha que o LLM
-                        # escolheu para esta versão do jogo (archive_password).
-                        password=config.FICHIER_DL_PASSWORD or parsed.archive_password or None,
-                        proxy=config.FICHIER_DL_PROXY or None,
-                        timeout=config.FICHIER_DL_TIMEOUT,
-                        overwrite=config.FICHIER_DL_OVERWRITE,
-                    )
-                    glog.log(f"Download 1fichier-dl concluído: {downloaded_file}", section="download")
-                    print(f"✅ Arquivo baixado: {downloaded_file}")
-                else:
-                    print(f"\n🔗 Resolvendo link do {name} via Zen Browser (Kitsune)...")
-                    print(f"   URL original: {raw_url}")
-                    # Para Akirabox, resolvemos sem target_dir para obter o link
-                    # direto + cookies e baixar com aria2c (múltiplas conexões,
-                    # mais rápido que o navegador). Para outros servidores, o
-                    # target_dir permite download direto pelo navegador quando
-                    # necessário.
-                    is_akirabox = "akirabox" in raw_url.lower()
-                    resolved_list = await resolver.resolve_download_urls(
-                        raw_url,
-                        target_dir=None if is_akirabox else game_dir,
-                        custom_filename=_safe_filename(Path(raw_url).name or "arquivo"),
-                    )
-                    if not resolved_list:
-                        raise RuntimeError("Nenhum link direto resolvido")
-                    # Para páginas agregadoras, usa o primeiro link de arquivo.
-                    resolved = resolved_list[0]
-                    direct_url = resolved.url
-                    cookies = resolved.cookies
-                    glog.log(f"URL direta resolvida: {mask_url(direct_url)}", section="download")
-                    print(f"   URL direta: {mask_url(direct_url)}")
-                    if cookies:
-                        print(f"   Cookies de sessão: {len(cookies)} extraído(s)")
-
-                    # Se o download já foi feito pelo navegador (não-Akirabox com
-                    # target_dir), usa o caminho do arquivo diretamente.
-                    if resolved.downloaded_path and resolved.downloaded_path.exists():
-                        downloaded_file = resolved.downloaded_path
-                        glog.log(f"Download concluído (via navegador): {downloaded_file}", section="download")
-                        print(f"✅ Arquivo baixado: {downloaded_file}")
-                    else:
-                        print(f"\n⬇️ Baixando {name} com aria2c...")
-                        # O downloader já tenta aria2c (8 conexões), a URL final dos
-                        # redirects e o curl. Só quando o servidor recusa o link também
-                        # para o curl (LinkExpiredError) é que um link novo é resolvido;
-                        # o aria2c retoma de onde parou, pois o nome do arquivo é o mesmo.
-                        max_link_attempts = 4
-                        downloaded_file = None
-                        link_idx = 0
-                        while link_idx < max_link_attempts and downloaded_file is None:
-                            if link_idx > 0:
-                                print(
-                                    f"   Re-resolvendo link akirabox "
-                                    f"(tentativa {link_idx + 1}/{max_link_attempts})..."
-                                )
-                                try:
-                                    resolved_list = await resolver.resolve_download_urls(
-                                        raw_url,
-                                        target_dir=None if is_akirabox else game_dir,
-                                        custom_filename=_safe_filename(
-                                            Path(raw_url).name or "arquivo"
-                                        ),
-                                    )
-                                    if not resolved_list:
-                                        raise RuntimeError("Nenhum link direto resolvido")
-                                    resolved = resolved_list[0]
-                                    direct_url = resolved.url
-                                    cookies = resolved.cookies
-                                    glog.log(
-                                        f"Novo link direto resolvido: {mask_url(direct_url)}",
-                                        section="download",
-                                    )
-                                    print(f"   Novo link direto: {mask_url(direct_url)}")
-                                except Exception as e:
-                                    glog.log(
-                                        f"Falha ao re-resolver link de {name}: {e}",
-                                        section="download", level="WARNING",
-                                    )
-                                    link_idx += 1
-                                    await asyncio.sleep(3)
-                                    continue
-
-                            try:
-                                downloaded_file = await downloader.download_file(
-                                    url=direct_url,
-                                    output_dir=game_dir,
-                                    cookies=cookies,
-                                )
-                                glog.log(f"Download concluído: {downloaded_file}", section="download")
-                                print(f"✅ Arquivo baixado: {downloaded_file}")
-                            except downloader.LinkExpiredError as e:
-                                glog.log(
-                                    f"Link de {name} expirado (link {link_idx + 1}): {e}",
-                                    section="download", level="WARNING",
-                                )
-                                if link_idx >= max_link_attempts - 1:
-                                    raise
-                                link_idx += 1
-                                if e.http_status in (403, 429) and link_idx >= 2:
-                                    glog.log(
-                                        f"Links novos seguem recusados (HTTP {e.http_status}): "
-                                        f"possível bloqueio temporário do IP, não link expirado",
-                                        section="download", level="WARNING",
-                                    )
-                                wait = RE_RESOLVE_DELAY * link_idx
-                                print(f"⏳ Aguardando {wait}s antes de resolver um novo link...")
-                                await asyncio.sleep(wait)
-
+                downloaded_file = await item_downloader.download_item(
+                    raw_url,
+                    game_dir,
+                    item_name=name,
+                    password=parsed.archive_password,
+                    notify=print,
+                )
                 size_mb = downloaded_file.stat().st_size / (2**20) if downloaded_file.exists() else 0
                 glog.log(f"Download concluído: {downloaded_file} ({size_mb:.1f} MB)", section="download")
 
@@ -248,10 +129,6 @@ async def run_cli(query: str):
                 glog.log(f"PKGs prontos ({name}): {[p.name for p in pkgs]}", section="extração")
                 for p in pkgs:
                     print(f"   PKG pronto: {p.name}")
-            except resolver.ResolverHumanCheckError as e:
-                glog.log(f"{name}: verificação humana necessária: {e}", section="download", level="ERROR")
-                print(f"   ⚠️ {name}: {e}")
-                failed_items.append(name)
             except Exception as e:
                 glog.log_error(f"download:{name}", e)
                 print(f"   ❌ Falha em {name}: {e}")

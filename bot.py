@@ -19,7 +19,7 @@ import llm_parser
 import resolver
 import downloader
 import extractor
-import fichier_downloader
+import item_downloader
 import ps4_installer
 from logger_utils import GameLogger
 from telegram_utils import md_escape, safe_edit
@@ -191,17 +191,6 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                 return False
             u = url.strip()
             return u.startswith("http://") or u.startswith("https://")
-
-        def _is_permanent_download_error(error_msg: str) -> bool:
-            """Erros que não adianta repetir no mesmo link (senha, link morto)."""
-            message = error_msg.lower()
-            return any(
-                marker in message
-                for marker in (
-                    "senha", "password", "incorrectpassword",
-                    "link indisponível", "link unavailable", "file not found",
-                )
-            )
 
         def _server_name(url: str) -> str:
             """Retorna o nome amigável do servidor de download a partir da URL."""
@@ -420,401 +409,40 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
             # Evento de cancelamento para este download
             cancel_event = asyncio.Event()
             active_downloads[user.id] = cancel_event
+            cancel_markup = InlineKeyboardMarkup(
+                [[InlineKeyboardButton("❌ Cancelar download", callback_data=f"cancel_download_{user.id}")]]
+            )
 
-            # Determina se este item deve usar o engine do 1fichier-dl.
-            # Para links 1fichier diretos, decide agora. Para downloadgameps3.net,
-            # a decisão é feita após a resolução (o resolver extrai o link 1fichier
-            # da página agregadora).
-            is_1fichier_direct = "1fichier" in raw_url.lower()
-            use_fichier_engine = is_1fichier_direct and config.FICHIER_DL_USE_ENGINE
+            # Callback de atualização do progresso no Telegram
+            async def on_progress(percent, speed, eta, downloaded, total, tool_name="aria2c"):
+                text = (
+                    f"{summary_text}\n\n"
+                    f"{history}"
+                    f"⬇️ **Baixando {md_escape(item_name)}** [{server}] ({tool_name}):\n"
+                    f"📊 Progresso: `{percent}%` ({downloaded} / {total})\n"
+                    f"⚡ Velocidade: `{speed}` | ⏳ Restante: `{eta}`"
+                )
+                await safe_edit(status_msg, text, parse_mode="Markdown", reply_markup=cancel_markup)
 
-            # Para servidores Akirabox, tentar até 2 links diferentes,
-            # cada um com até 5 tentativas. Para outros servidores, tentar
-            # a URL raw diretamente até 5 vezes.
             downloaded_path = None
             download_error = None
-            max_link_attempts = 2          # número de links diferentes a tentar
-            max_retries_per_link = 5       # tentativas por link (mesmo link)
-
-            direct_url = None
-            link_idx = 0
-
-            while link_idx < max_link_attempts and downloaded_path is None:
-                # Para 1fichier com engine, pula a resolução via Kitsune e baixa diretamente
-                if use_fichier_engine:
-                    # Tenta baixar até max_retries_per_link vezes com o engine
-                    link_ok = False
-                    for attempt in range(1, max_retries_per_link + 1):
-                        # Verifica se o usuário cancelou
-                        if cancel_event.is_set():
-                            download_error = "cancelado pelo usuário"
-                            glog.log(
-                                f"Download de {item_name} cancelado pelo usuário",
-                                section="download",
-                            )
-                            break
-
-                        if attempt > 1:
-                            glog.log(
-                                f"Nova tentativa {attempt}/{max_retries_per_link} para {item_name} "
-                                f"(1fichier-dl engine)...",
-                                section="download",
-                            )
-                            await asyncio.sleep(3)
-
-                        # Callback de atualização do progresso no Telegram
-                        async def on_progress(percent, speed, eta, downloaded, total, tool_name="1fichier-dl"):
-                            tool_emoji = "📥" if tool_name == "1fichier-dl" else "⚡"
-                            text = (
-                                f"{summary_text}\n\n"
-                                f"{history}"
-                                f"⬇️ **Baixando {md_escape(item_name)}** [{server}] ({tool_name}) (link {link_idx + 1}):\n"
-                                f"📊 Progresso: `{percent}%` ({downloaded} / {total})\n"
-                                f"⚡ Velocidade: `{speed}` | ⏳ Restante: `{eta}`"
-                            )
-                            keyboard = [
-                                [InlineKeyboardButton(
-                                    "❌ Cancelar download",
-                                    callback_data=f"cancel_download_{user.id}"
-                                )]
-                            ]
-                            reply_markup = InlineKeyboardMarkup(keyboard)
-                            await safe_edit(status_msg, text, parse_mode="Markdown", reply_markup=reply_markup)
-
-                        try:
-                            downloaded_path = await fichier_downloader.download_1fichier_file(
-                                url=raw_url,
-                                output_dir=game_dir,
-                                progress_callback=on_progress,
-                                cancel_event=cancel_event,
-                                password=config.FICHIER_DL_PASSWORD or None,
-                                proxy=config.FICHIER_DL_PROXY or None,
-                                timeout=config.FICHIER_DL_TIMEOUT,
-                                overwrite=config.FICHIER_DL_OVERWRITE,
-                            )
-                            download_error = None
-                            link_ok = True
-                            break  # Sucesso
-                        except asyncio.CancelledError:
-                            download_error = "cancelado pelo usuário"
-                            glog.log(
-                                f"Download de {item_name} cancelado pelo usuário",
-                                section="download",
-                            )
-                            break
-                        except Exception as e:
-                            error_msg = str(e)
-                            download_error = error_msg
-                            if _is_permanent_download_error(error_msg):
-                                glog.log(
-                                    f"Erro permanente no download de {item_name}; "
-                                    f"não adianta repetir: {error_msg}",
-                                    section="download", level="WARNING",
-                                )
-                                link_idx = max_link_attempts
-                                break
-                            # Detecta erro de conexão / servidor inacessível
-                            is_connection_error = any(
-                                kw in error_msg.lower()
-                                for kw in (
-                                    "servidor não encontrado", "server not found",
-                                    "connection refused", "connection timed out",
-                                    "dns", "name or service not known",
-                                    "unreachable", "timeout",
-                                )
-                            )
-                            if is_connection_error:
-                                glog.log(
-                                    f"🚫 Servidor inacessível para {item_name} "
-                                    f"(1fichier-dl, tentativa {attempt}/{max_retries_per_link}): {error_msg}",
-                                    section="download", level="WARNING",
-                                )
-                                link_idx = max_link_attempts
-                                break
-                            glog.log(
-                                f"Falha no download 1fichier-dl do {item_name} "
-                                f"(tentativa {attempt}/{max_retries_per_link}): {error_msg}",
-                                section="download", level="WARNING",
-                            )
-
-                    if link_ok:
-                        break  # Sai do while de links diferentes
-
-                    # Se chegou aqui, falhou com o engine. Tenta o próximo link (se houver).
-                    link_idx += 1
-                    continue
-
-                # Fluxo padrão: resolve link direto (Kitsune/Zen) e baixa com aria2c/curl
-                # Resolve um link direto (novo a cada iteração do while)
-                if link_idx == 0 or downloaded_path is None:
-                    try:
-                        resolved = await resolver.resolve_download_url(raw_url)
-                        direct_url = resolved.url
-                        resolved_cookies = resolved.cookies
-                    except resolver.ResolverHumanCheckError as e:
-                        # CAPTCHA/Turnstile: nenhuma nova tentativa vai resolver sozinha.
-                        download_error = str(e)
-                        glog.log(
-                            f"Verificação humana necessária para {item_name}: {e}",
-                            section="download", level="ERROR",
-                        )
-                        link_idx = max_link_attempts
-                        continue
-                    except Exception as e:
-                        download_error = f"resolução falhou: {e}"
-                        glog.log(
-                            f"Falha ao resolver link do {item_name} (link {link_idx + 1}): {e}",
-                            section="download", level="ERROR",
-                        )
-                        link_idx += 1
-                        continue
-
-                glog.log(
-                    f"URL direta resolvida (link {link_idx + 1}): {direct_url}",
-                    section="download",
+            try:
+                downloaded_path = await item_downloader.download_item(
+                    raw_url,
+                    game_dir,
+                    item_name=item_name,
+                    password=parsed.archive_password,
+                    progress_callback=on_progress,
+                    cancel_event=cancel_event,
                 )
-
-                # Após resolver, se o link direto for 1fichier (ex: resolvido de
-                # downloadgameps3.net), usa o engine 1fichier-dl em vez do aria2c/curl
-                use_fichier_engine = (
-                    "1fichier" in (direct_url or "").lower()
-                    and config.FICHIER_DL_USE_ENGINE
-                )
-
-                if use_fichier_engine:
-                    glog.log(
-                        f"Link resolvido é 1fichier, usando engine 1fichier-dl para {item_name}",
-                        section="download",
-                    )
-                    # Tenta baixar até max_retries_per_link vezes com o engine
-                    link_ok = False
-                    for attempt in range(1, max_retries_per_link + 1):
-                        # Verifica se o usuário cancelou
-                        if cancel_event.is_set():
-                            download_error = "cancelado pelo usuário"
-                            glog.log(
-                                f"Download de {item_name} cancelado pelo usuário",
-                                section="download",
-                            )
-                            break
-
-                        if attempt > 1:
-                            glog.log(
-                                f"Nova tentativa {attempt}/{max_retries_per_link} para {item_name} "
-                                f"(1fichier-dl engine, link resolvido)...",
-                                section="download",
-                            )
-                            await asyncio.sleep(3)
-
-                        # Callback de atualização do progresso no Telegram
-                        async def on_progress(percent, speed, eta, downloaded, total, tool_name="1fichier-dl"):
-                            tool_emoji = "📥" if tool_name == "1fichier-dl" else "⚡"
-                            text = (
-                                f"{summary_text}\n\n"
-                                f"{history}"
-                                f"⬇️ **Baixando {md_escape(item_name)}** [{server}] ({tool_name}) (link {link_idx + 1}):\n"
-                                f"📊 Progresso: `{percent}%` ({downloaded} / {total})\n"
-                                f"⚡ Velocidade: `{speed}` | ⏳ Restante: `{eta}`"
-                            )
-                            keyboard = [
-                                [InlineKeyboardButton(
-                                    "❌ Cancelar download",
-                                    callback_data=f"cancel_download_{user.id}"
-                                )]
-                            ]
-                            reply_markup = InlineKeyboardMarkup(keyboard)
-                            await safe_edit(status_msg, text, parse_mode="Markdown", reply_markup=reply_markup)
-
-                        try:
-                            downloaded_path = await fichier_downloader.download_1fichier_file(
-                                url=direct_url,
-                                output_dir=game_dir,
-                                progress_callback=on_progress,
-                                cancel_event=cancel_event,
-                                password=config.FICHIER_DL_PASSWORD or None,
-                                proxy=config.FICHIER_DL_PROXY or None,
-                                timeout=config.FICHIER_DL_TIMEOUT,
-                                overwrite=config.FICHIER_DL_OVERWRITE,
-                            )
-                            download_error = None
-                            link_ok = True
-                            break  # Sucesso
-                        except asyncio.CancelledError:
-                            download_error = "cancelado pelo usuário"
-                            glog.log(
-                                f"Download de {item_name} cancelado pelo usuário",
-                                section="download",
-                            )
-                            break
-                        except Exception as e:
-                            error_msg = str(e)
-                            download_error = error_msg
-                            if _is_permanent_download_error(error_msg):
-                                glog.log(
-                                    f"Erro permanente no download de {item_name}; "
-                                    f"não adianta repetir: {error_msg}",
-                                    section="download", level="WARNING",
-                                )
-                                link_idx = max_link_attempts
-                                break
-                            # Detecta erro de conexão / servidor inacessível
-                            is_connection_error = any(
-                                kw in error_msg.lower()
-                                for kw in (
-                                    "servidor não encontrado", "server not found",
-                                    "connection refused", "connection timed out",
-                                    "dns", "name or service not known",
-                                    "unreachable", "timeout",
-                                )
-                            )
-                            if is_connection_error:
-                                glog.log(
-                                    f"🚫 Servidor inacessível para {item_name} "
-                                    f"(1fichier-dl, tentativa {attempt}/{max_retries_per_link}): {error_msg}",
-                                    section="download", level="WARNING",
-                                )
-                                link_idx = max_link_attempts
-                                break
-                            glog.log(
-                                f"Falha no download 1fichier-dl do {item_name} "
-                                f"(tentativa {attempt}/{max_retries_per_link}): {error_msg}",
-                                section="download", level="WARNING",
-                            )
-
-                    if link_ok:
-                        break  # Sai do while de links diferentes
-
-                    # Se chegou aqui, falhou com o engine. Tenta o próximo link (se houver).
-                    link_idx += 1
-                    continue
-
-                # Tenta baixar o mesmo link até max_retries_per_link vezes
-                link_ok = False
-                for attempt in range(1, max_retries_per_link + 1):
-                    # Verifica se o usuário cancelou
-                    if cancel_event.is_set():
-                        download_error = "cancelado pelo usuário"
-                        glog.log(
-                            f"Download de {item_name} cancelado pelo usuário",
-                            section="download",
-                        )
-                        break
-
-                    if attempt > 1:
-                        glog.log(
-                            f"Nova tentativa {attempt}/{max_retries_per_link} para {item_name} "
-                            f"(resolvendo link novo)...",
-                            section="download",
-                        )
-                        await asyncio.sleep(3)
-                        # Links do Akirabox são temporários e de uso único; reutilizar
-                        # o mesmo direct_url nas 5 tentativas garantia 403/404.
-                        try:
-                            resolved = await resolver.resolve_download_url(raw_url)
-                            direct_url = resolved.url
-                            resolved_cookies = resolved.cookies
-                            glog.log(
-                                f"Novo link resolvido (tentativa {attempt}): {direct_url[:100]}",
-                                section="download",
-                            )
-                        except resolver.ResolverHumanCheckError as e:
-                            download_error = str(e)
-                            glog.log(
-                                f"Verificação humana necessária para {item_name}: {e}",
-                                section="download", level="ERROR",
-                            )
-                            link_idx = max_link_attempts
-                            break
-                        except Exception as e:
-                            download_error = f"resolução falhou: {e}"
-                            glog.log(
-                                f"Falha ao resolver novo link de {item_name} "
-                                f"(tentativa {attempt}): {e}",
-                                section="download", level="WARNING",
-                            )
-                            await asyncio.sleep(3)
-                            continue
-
-                    # Callback de atualização do progresso no Telegram
-                    async def on_progress(percent, speed, eta, downloaded, total, tool_name="aria2c"):
-                        tool_emoji = "⚡" if tool_name == "aria2c" else "🌐"
-                        text = (
-                            f"{summary_text}\n\n"
-                            f"{history}"
-                            f"⬇️ **Baixando {md_escape(item_name)}** [{server}] ({tool_name}) (link {link_idx + 1}):\n"
-                            f"📊 Progresso: `{percent}%` ({downloaded} / {total})\n"
-                            f"⚡ Velocidade: `{speed}` | ⏳ Restante: `{eta}`"
-                        )
-                        keyboard = [
-                            [InlineKeyboardButton(
-                                "❌ Cancelar download",
-                                callback_data=f"cancel_download_{user.id}"
-                            )]
-                        ]
-                        reply_markup = InlineKeyboardMarkup(keyboard)
-                        await safe_edit(status_msg, text, parse_mode="Markdown", reply_markup=reply_markup)
-
-                    try:
-                        # 1fichier requer curl (aria2c recebe 410/Gone)
-                        use_curl = "1fichier" in direct_url.lower()
-                        downloaded_path = await downloader.download_file(
-                            url=direct_url,
-                            output_dir=game_dir,
-                            progress_callback=on_progress,
-                            cancel_event=cancel_event,
-                            use_curl=use_curl,
-                            cookies=resolved_cookies,
-                        )
-                        download_error = None
-                        link_ok = True
-                        break  # Sucesso com este link
-                    except asyncio.CancelledError:
-                        download_error = "cancelado pelo usuário"
-                        glog.log(
-                            f"Download de {item_name} cancelado pelo usuário",
-                            section="download",
-                        )
-                        break
-                    except Exception as e:
-                        error_msg = str(e)
-                        download_error = error_msg
-                        # Detecta erro de conexão / servidor inacessível
-                        is_connection_error = any(
-                            kw in error_msg.lower()
-                            for kw in (
-                                "servidor não encontrado", "server not found",
-                                "connection refused", "connection timed out",
-                                "dns", "name or service not known",
-                                "unreachable", "timeout",
-                            )
-                        )
-                        if is_connection_error:
-                            glog.log(
-                                f"🚫 Servidor inacessível para {item_name} "
-                                f"(link {link_idx + 1}, tentativa {attempt}/{max_retries_per_link}): {error_msg}",
-                                section="download", level="WARNING",
-                            )
-                            # Marca o link_idx para pular diretamente para o próximo link
-                            # (não faz sentido tentar o mesmo link inacessível várias vezes)
-                            link_idx = max_link_attempts
-                            break
-                        glog.log(
-                            f"Falha no download do {item_name} "
-                            f"(link {link_idx + 1}, tentativa {attempt}/{max_retries_per_link}): {error_msg}",
-                            section="download", level="WARNING",
-                        )
-
-                if link_ok:
-                    break  # Sai do while de links diferentes
-
-                # Se chegou aqui, falhou com este link. Tenta o próximo link.
-                link_idx += 1
-
-            # Remove o evento de cancelamento ao terminar
-            active_downloads.pop(user.id, None)
+            except item_downloader.ItemDownloadError as e:
+                download_error = str(e)
+                glog.log(f"Falha no download de {item_name}: {e}", section="download", level="ERROR")
+            finally:
+                active_downloads.pop(user.id, None)
 
             if download_error is not None:
-                failed_items.append(f"{item_name} (download falhou após {max_link_attempts} links x {max_retries_per_link} tentativas: {download_error})")
+                failed_items.append(f"{item_name} ({download_error})")
                 continue
 
             size_mb = downloaded_path.stat().st_size / (2**20) if downloaded_path.exists() else 0
