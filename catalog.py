@@ -76,6 +76,24 @@ def _decode_secure_data_elements(soup: BeautifulSoup):
                 pass
 
 
+def _relevance_score(title: str, query: str) -> tuple:
+    """
+    Retorna uma tupla de ordenação para ranquear resultados de busca.
+    Menor = mais relevante. Prioriza:
+    1. Título mais curto (menos palavras extras, ex: 'Spider Man' antes de 'Spider Man Miles Morales')
+    2. Mais palavras da query encontradas no título
+    3. Título começa com a query
+    """
+    title_lower = title.lower()
+    q_lower = query.lower()
+    q_words = [w for w in re.split(r"[\s\-_:/]+", q_lower) if len(w) > 2]
+    words_found = sum(1 for w in q_words if w in title_lower)
+    starts_with_query = 0 if title_lower.startswith(q_lower) else 1
+    # Título mais curto é mais provável de ser o jogo original, não uma variante/spin-off
+    title_len = len(title_lower)
+    return (starts_with_query, -words_found, title_len)
+
+
 def _query_variations(query: str) -> list[str]:
     """
     Gera variações da consulta de busca para encontrar resultados mesmo quando
@@ -162,7 +180,8 @@ async def search_games(query: str, limit: int = 5) -> list[dict]:
             if any(w in title_lower for w in query_words):
                 filtered_results.append(r)
 
-        # Prioriza posts PS4
+        # Prioriza posts PS4, ordenando por proximidade ao termo de busca
+        # (títulos mais curtos / exatos vencem sobre variantes como "Miles Morales").
         ps4_results = []
         generic_results = []
         other_platforms = ("ps5", "ps3", "ps2", "xbox", "switch")
@@ -172,6 +191,9 @@ async def search_games(query: str, limit: int = 5) -> list[dict]:
                 ps4_results.append(r)
             elif not any(platform in platform_text for platform in other_platforms):
                 generic_results.append(r)
+
+        ps4_results.sort(key=lambda r: _relevance_score(r["title"], q))
+        generic_results.sort(key=lambda r: _relevance_score(r["title"], q))
 
         final_results = (ps4_results + generic_results)[:limit]
         if final_results:
