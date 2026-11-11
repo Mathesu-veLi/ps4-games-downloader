@@ -209,53 +209,13 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                 return "Uptobox"
             return "outro servidor"
 
-        def _extrair_links_da_pagina(candidate_pages: list[dict]) -> list[tuple[str, str]]:
-            """
-            Extrai links de download de TODOS os servidores da página bruta (raw_html),
-            não apenas os que a LLM retornou. Serve como fallback quando o Akirabox falha.
-            Retorna lista de (nome_item, url).
-            """
-            import re as _re
-
-            # Apenas hosts de arquivo direto. Páginas agregadoras do
-            # downloadgameps3 (inclusive /guide-*) e posts relacionados não
-            # entram na fila: antes elas geravam downloads de outros jogos.
-            DOWNLOAD_DOMAINS = (
-                "mediafire.com", "1fichier.com", "vikingfile.com",
-                "mega.nz", "uptobox.com", "akirabox.com", "akirabox.to",
-            )
-
-            links_existentes = set()
-            links_extra: list[tuple[str, str]] = []
-
-            # Procura em todas as páginas candidatas pelo raw_html
-            for page in candidate_pages:
-                raw_html = page.get("raw_html", "") or ""
-                # Encontra todos os links http(s) dos domínios de download conhecidos
-                for match in _re.finditer(
-                    r'https?://(?:www\.)?(?:mediafire|1fichier|vikingfile|akirabox|mega\.nz|uptobox)\.[A-Za-z0-9./?=&_%:-]+',
-                    raw_html,
-                ):
-                    url = match.group(0).rstrip(").,;\"'")
-                    # Entidades HTML (&amp;) quebram o link se forem para o aria2c.
-                    url = url.replace("&amp;", "&").replace("&amp", "&")
-                    if url not in links_existentes:
-                        links_existentes.add(url)
-                        server = _server_name(url)
-                        links_extra.append((f"Espelho [{server}]", url))
-
-            return links_extra
-
         # Diretório exclusivo para este jogo no HDD
         safe_title = "".join(c for c in parsed.title if c.isalnum() or c in (" ", "_", "-")).strip()
         game_dir = config.DOWNLOAD_DIR / safe_title
         game_dir.mkdir(parents=True, exist_ok=True)
 
         # Verifica quais arquivos já existem na pasta de destino para não baixar novamente
-        existing_pkgs = [
-            f for f in game_dir.glob("*.pkg")
-            if not f.name.endswith(".aria2") and f.stat().st_size > 1024
-        ]
+        existing_pkgs = [f for f in game_dir.glob("*.pkg") if f.stat().st_size > 1024]
         # Arquivos .pkg que têm um correspondente .aria2 indicam download interrompido
         # (o aria2c não terminou de gravar). Esses não contam como concluídos.
         incomplete_pkg_stems = {

@@ -289,8 +289,3 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
     if last_error is not None:
         raise last_error
     raise RuntimeError("Nenhum modelo LLM configurado para análise.")
-
-
-def parse_game_page(html_content: str, query: str) -> SelectedGameRelease:
-    """Wrapper para compatibilidade com análise de página única."""
-    return parse_game_candidates([{"title": "Jogo Encontrado", "url": "", "content_html": html_content}], query)
