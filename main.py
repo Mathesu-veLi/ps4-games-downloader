@@ -16,10 +16,10 @@ async def run_cli(query: str):
     with GameLogger(query, user_info="CLI") as glog:
         glog.section("Execução via CLI")
 
-        print(f"\n========================================================")
+        print("\n========================================================")
         print(f"🎮 PS4 Games Downloader (Modo CLI) - Busca: {query}")
         print(f"📝 Log detalhado: {glog.filepath}")
-        print(f"========================================================\n")
+        print("========================================================\n")
 
         glog.log(f"Iniciando execução CLI para '{query}'")
 
@@ -36,7 +36,7 @@ async def run_cli(query: str):
         for r in results:
             print(f"   • {r['title']} ({r['url']})")
 
-        print(f"\n📄 2. Obtendo conteúdo das páginas em paralelo...")
+        print("\n📄 2. Obtendo conteúdo das páginas em paralelo...")
         glog.section("Carregamento das páginas candidatas")
         candidate_pages = await asyncio.gather(*[catalog.get_game_page_content(r["url"]) for r in results])
         for page in candidate_pages:
@@ -45,7 +45,7 @@ async def run_cli(query: str):
                 f"{len(page.get('raw_html', ''))} caracteres de HTML"
             )
 
-        print(f"\n🧠 3. Comparando edições, suporte a idiomas e patches com a LLM...")
+        print("\n🧠 3. Comparando edições, suporte a idiomas e patches com a LLM...")
         glog.section("Análise e escolha da versão pela LLM")
         parsed = llm_parser.parse_game_candidates(candidate_pages, query)
         glog.log_json("Versão vencedora retornada pela LLM", parsed)

@@ -2,10 +2,8 @@ import asyncio
 import hashlib
 import re
 import os
-import sys
 import time
 import logging
-import subprocess
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path

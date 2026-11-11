@@ -2,7 +2,7 @@ import asyncio
 import socket
 import logging
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional
 from config import (
     DIRECT_PACKAGE_INSTALLER_PATH,
     PS4_IP,

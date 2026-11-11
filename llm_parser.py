@@ -3,7 +3,7 @@ import re
 import time
 import logging
 from abc import ABC, abstractmethod
-from typing import List, Optional, Type, Union
+from typing import List, Optional
 from pydantic import BaseModel, Field
 
 import config
@@ -186,7 +186,7 @@ def get_provider(model_override: Optional[str] = None) -> BaseLLMProvider:
 
     else:
         if not base_url:
-            raise ValueError(f"Para provedores customizados, configure LLM_BASE_URL no arquivo .env!")
+            raise ValueError("Para provedores customizados, configure LLM_BASE_URL no arquivo .env!")
         return OpenAICompatibleProvider(api_key=api_key, model=model, base_url=base_url)
 
 

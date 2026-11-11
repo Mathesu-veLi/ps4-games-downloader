@@ -1,5 +1,4 @@
 import asyncio
-import os
 import shutil
 import logging
 from pathlib import Path
@@ -17,7 +16,6 @@ import config
 import catalog
 import llm_parser
 import resolver
-import downloader
 import extractor
 import item_downloader
 import ps4_installer
@@ -302,7 +300,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                 download_queue.append(("Jogo Base", parsed.game_base_url))
             else:
                 glog.log(
-                    f"Jogo Base já existe na pasta, pulando download.",
+                    "Jogo Base já existe na pasta, pulando download.",
                     section="download",
                 )
                 already_downloaded_items.append("Jogo Base [já baixado]")
@@ -479,7 +477,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                 status_msg,
                 f"{summary_text}\n\n❌ **Não foi possível baixar nenhum arquivo.**\n"
                 f"Motivos:\n{failed_detail}\n\n"
-                f"Tente novamente mais tarde ou escolha outro jogo.",
+                "Tente novamente mais tarde ou escolha outro jogo.",
                 parse_mode="Markdown"
             )
             finish_status = "FALHOU_DOWNLOAD"
@@ -569,9 +567,9 @@ async def run_ps4_installation(
 
     await safe_edit(
         status_msg,
-        f"🎉 **Instalação disparada com sucesso!**\n\n"
+        "🎉 **Instalação disparada com sucesso!**\n\n"
         f"O jogo **{game_title}** ({len(pkgs)} arquivos) foi transmitido para o PS4.\n"
-        f"Acompanhe o término da instalação na tela de downloads do console.",
+        "Acompanhe o término da instalação na tela de downloads do console.",
         parse_mode="Markdown"
     )
 
