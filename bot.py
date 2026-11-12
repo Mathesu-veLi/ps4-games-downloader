@@ -612,7 +612,7 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
 def main():
     if not config.TELEGRAM_BOT_TOKEN or config.TELEGRAM_BOT_TOKEN == "seu_token_telegram_aqui":
         print("ERRO: TELEGRAM_BOT_TOKEN não está preenchido no seu arquivo .env!")
-        print("Edite o arquivo /home/veli/Projects/ps4-games-downloader/.env com suas credenciais.")
+        print(f"Edite o arquivo {config.BASE_DIR / '.env'} com suas credenciais.")
         return
 
     app = ApplicationBuilder().token(config.TELEGRAM_BOT_TOKEN).build()

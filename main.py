@@ -1,6 +1,9 @@
 import argparse
 import asyncio
 import logging
+import shutil
+import sys
+from pathlib import Path
 
 import config
 import catalog
@@ -10,6 +13,38 @@ import extractor
 import item_downloader
 import ps4_installer
 from logger_utils import GameLogger
+
+# Dependências de sistema exigidas pelo pipeline
+_REQUIRED_BINARIES = ["aria2c", "curl", "unrar", "7z"]
+
+
+def _validate_environment() -> list[str]:
+    """Verifica se as dependências de sistema e caminhos críticos existem.
+    Retorna uma lista de mensagens de problema (vazia se tudo estiver OK)."""
+    problems: list[str] = []
+
+    for binary in _REQUIRED_BINARIES:
+        if shutil.which(binary) is None:
+            problems.append(f"  • '{binary}' não encontrado no PATH (instale-o no sistema).")
+
+    dpi = config.DIRECT_PACKAGE_INSTALLER_PATH
+    if not dpi.exists():
+        problems.append(
+            f"  • DirectPackageInstaller não encontrado em: {dpi}\n"
+            f"    (Configure DIRECT_PACKAGE_INSTALLER_PATH no .env)"
+        )
+
+    if not config.FICHIER_DL_CLI_DIR.is_dir():
+        problems.append(
+            f"  • Clone do 1fichier-dl-cli não encontrado em: {config.FICHIER_DL_CLI_DIR}\n"
+            f"    (Necessário apenas para baixar links 1fichier sem navegador)\n"
+            f"    git clone https://github.com/Mathesu-veLi/1fichier-dl.git {config.FICHIER_DL_CLI_DIR}"
+        )
+
+    if not config.TELEGRAM_BOT_TOKEN or config.TELEGRAM_BOT_TOKEN == "seu_token_telegram_aqui":
+        problems.append("  • TELEGRAM_BOT_TOKEN não configurado no .env")
+
+    return problems
 
 
 async def run_cli(query: str):
@@ -163,6 +198,14 @@ async def run_cli(query: str):
 
 
 def main():
+    problems = _validate_environment()
+    if problems:
+        print("\n❌ Ambiente não está preparado. Resolva os itens abaixo antes de usar o bot:\n")
+        for p in problems:
+            print(p)
+        print()
+        sys.exit(1)
+
     logging.basicConfig(
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         level=getattr(logging, config.LOG_LEVEL, logging.INFO),

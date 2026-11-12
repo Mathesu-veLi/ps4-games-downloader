@@ -79,9 +79,14 @@ LLM_FALLBACK_MODELS=reflection/beam-free,kilo-auto/free
 ## 🚀 Instalação e Uso
 
 ### 1. Pré-requisitos
-* `aria2c`, `curl`, `unrar`, `7z` (instalados no sistema)
-* **Navegador** em execução com a extensão Kitsune (funciona com qualquer navegador baseado em Firefox, ex: Zen Browser, Floorp, etc.)
+
+Instale no sistema antes de usar:
+
+* `aria2c`, `curl`, `unrar`, `7z` (disponíveis no gerenciador de pacotes da sua distro)
+* **Navegador** em execução com a extensão **Kitsune** (funciona com Zen Browser, Floorp ou qualquer Firefox-based). O navegador deve estar **aberto** para resolver links do Akirabox via Cloudflare Turnstile.
 * `DirectPackageInstaller.Desktop` instalado na máquina
+* (Opcional) Clone do [1fichier-dl-cli](https://github.com/Mathesu-veLi/1fichier-dl.git) para baixar links 1fichier sem depender do navegador.
+* Uma chave de API de um provedor LLM (Gemini, Kilo, Groq, OpenRouter, Ollama, DeepSeek ou outro compatível com OpenAI).
 
 ### 1.1 Ambiente Python
 ```bash
@@ -102,11 +107,11 @@ find / -name "DirectPackageInstaller.Desktop" 2>/dev/null
 ```
 
 ### 3. Configurar o `.env`
-Edite o arquivo `/home/veli/Projects/ps4-games-downloader/.env`:
 ```bash
 cp .env.example .env
 nano .env
 ```
+Preencha pelo menos `TELEGRAM_BOT_TOKEN`, `LLM_API_KEY` (ou a chave do provedor escolhido), `PS4_IP`, `PC_IP`, `DIRECT_PACKAGE_INSTALLER_PATH` e revise `DOWNLOAD_DIR` conforme o seu ambiente.
 
 ### 4. Como Executar
 
@@ -136,8 +141,8 @@ After=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/veli/Projects/ps4-games-downloader
-ExecStart=/home/veli/Projects/ps4-games-downloader/.venv/bin/python /home/veli/Projects/ps4-games-downloader/main.py --bot
+WorkingDirectory=/home/seu_usuario/Projects/ps4-games-downloader
+ExecStart=/home/seu_usuario/Projects/ps4-games-downloader/.venv/bin/python /home/seu_usuario/Projects/ps4-games-downloader/main.py --bot
 Restart=always
 RestartSec=10
 
@@ -145,7 +150,8 @@ RestartSec=10
 WantedBy=default.target
 ```
 
-Ative com:
+Ajuste `WorkingDirectory` e `ExecStart` para o seu próprio diretório. Depois ative com:
+
 ```bash
 systemctl --user daemon-reload
 systemctl --user enable --now ps4-downloader.service
@@ -155,6 +161,40 @@ systemctl --user enable --now ps4-downloader.service
 
 ## ⚠️ Dependência do Kitsune
 
-Esta branch exige que um navegador esteja **aberto** com a extensão **Kitsune** instalada e funcionando. O navegador pode ser o Zen Browser, Floorp ou qualquer outro baseado em Firefox que aceite a extensão. O bot se comunica com o navegador através do protocolo MCP do Kitsune para ler páginas e resolver links do Akirabox.
+Este fluxo exige que um navegador esteja **aberto** com a extensão **Kitsune** instalada e funcionando (Zen Browser, Floorp ou outro Firefox-based). O bot se comunica com o navegador através do protocolo MCP do Kitsune para ler páginas e resolver links do Akirabox (incluindo a verificação Cloudflare Turnstile).
 
-Se você não quiser depender de navegador aberto nem de extensão, use a branch `remover-kitsune`, que resolve o Turnstile do Akirabox com um Chrome próprio via patchright.
+Links do servidor **1fichier** podem ser baixados sem navegador, usando o engine do [1fichier-dl-cli](https://github.com/Mathesu-veLi/1fichier-dl.git) — ative com `FICHIER_DL_USE_ENGINE=true` no `.env` e clone o repositório em `~/Projects/1fichier-dl-cli`.
+
+---
+
+## 🧭 Primeiro uso (checklist rápido)
+
+1. Clone o repositório e entre na pasta:
+   ```bash
+   git clone https://github.com/seu-usuario/ps4-games-downloader.git
+   cd ps4-games-downloader
+   ```
+2. Crie o ambiente Python e instale as dependências:
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+3. Instale as dependências de sistema (`aria2c`, `curl`, `unrar`, `7z`).
+4. Configure o arquivo de ambiente:
+   ```bash
+   cp .env.example .env
+   nano .env
+   ```
+   Preencha `TELEGRAM_BOT_TOKEN`, `LLM_API_KEY`, `PS4_IP`, `PC_IP`, `DIRECT_PACKAGE_INSTALLER_PATH` e revise `DOWNLOAD_DIR`.
+5. Abra o navegador (Zen/Floorp) com a extensão **Kitsune** instalada e funcionando.
+6. Teste no modo CLI antes de subir o bot:
+   ```bash
+   .venv/bin/python main.py "Bloodborne"
+   ```
+7. Se tudo funcionar, inicie o bot do Telegram:
+   ```bash
+   .venv/bin/python main.py --bot
+   ```
+
+Cada solicitação gera um log detalhado em `logs/`, útil para depurar qualquer falha.

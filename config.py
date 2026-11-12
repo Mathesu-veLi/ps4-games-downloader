@@ -37,21 +37,21 @@ if not LOGS_DIR.is_absolute():
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 
 # Storage & Paths
-DOWNLOAD_DIR = Path(os.getenv("DOWNLOAD_DIR", "/mnt/HDD/Downloads/PS4"))
+DOWNLOAD_DIR = Path(os.getenv("DOWNLOAD_DIR", str(Path.home() / "Downloads" / "PS4")))
 DIRECT_PACKAGE_INSTALLER_PATH = Path(
-    os.getenv("DIRECT_PACKAGE_INSTALLER_PATH", "/home/veli/Documentos/DirectPackageInstaller/DirectPackageInstaller.Desktop")
+    os.getenv("DIRECT_PACKAGE_INSTALLER_PATH", str(Path.home() / "Documentos" / "DirectPackageInstaller" / "DirectPackageInstaller.Desktop"))
 )
 
-# Network / PS4 Settings (defaulting to Settings.ini values)
-PS4_IP = os.getenv("PS4_IP", "192.168.100.8")
-PC_IP = os.getenv("PC_IP", "192.168.100.10")
+# Network / PS4 Settings (sem defaults fixos — configure no .env do seu ambiente)
+PS4_IP = os.getenv("PS4_IP", "")
+PC_IP = os.getenv("PC_IP", "")
 PS4_PORT = int(os.getenv("PS4_PORT", "9090"))
 DPI_PORT = int(os.getenv("DPI_PORT", "8080"))
 
 # PS4 Hardware & Jailbreak Profile (para seleção inteligente de patches/updates)
-PS4_MODEL = os.getenv("PS4_MODEL", "PS4 Slim")
-PS4_FIRMWARE = os.getenv("PS4_FIRMWARE", "9.00")
-PS4_HEN_VERSION = os.getenv("PS4_HEN_VERSION", "GoldHEN v2.4b18.3")
+PS4_MODEL = os.getenv("PS4_MODEL", "PS4")
+PS4_FIRMWARE = os.getenv("PS4_FIRMWARE", "")
+PS4_HEN_VERSION = os.getenv("PS4_HEN_VERSION", "")
 
 # Downloader Settings
 ARIA2C_MAX_CONNECTIONS = int(os.getenv("ARIA2C_MAX_CONNECTIONS", "8"))
@@ -59,7 +59,7 @@ ARIA2C_SPLIT = int(os.getenv("ARIA2C_SPLIT", "8"))
 
 # 1fichier-dl engine (https://github.com/Mathesu-veLi/1fichier-dl.git)
 # Usado para baixar links 1fichier sem depender do navegador (Kitsune/Zen).
-FICHIER_DL_CLI_DIR = Path(os.getenv("FICHIER_DL_CLI_DIR", os.path.expanduser("~/Projects/1fichier-dl-cli")))
+FICHIER_DL_CLI_DIR = Path(os.getenv("FICHIER_DL_CLI_DIR", str(Path.home() / "Projects" / "1fichier-dl-cli")))
 FICHIER_DL_PROXY = os.getenv("FICHIER_DL_PROXY", "")  # ex: socks5h://127.0.0.1:1080 ou http://proxy:port
 FICHIER_DL_PASSWORD = os.getenv("FICHIER_DL_PASSWORD", "")  # senha para arquivos protegidos do 1fichier
 FICHIER_DL_TIMEOUT = int(os.getenv("FICHIER_DL_TIMEOUT", "60"))
