@@ -348,6 +348,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         ordered_pkg_files = []
         failed_items: list[str] = []
         completed_items: list[str] = []
+        download_cancelled = False
 
         # Adiciona itens já baixados ao histórico de concluídos
         for already_item in already_downloaded_items:
@@ -355,6 +356,10 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
 
         # 4. Processa cada arquivo da fila
         for item_name, raw_url in download_queue:
+            # Se um download anterior foi cancelado, para a fila inteira
+            if download_cancelled:
+                break
+
             server = _server_name(raw_url)
             glog.log(f"Processando item: {item_name} [{server}]", section="download")
             glog.log(f"URL original: {raw_url}", section="download")
@@ -396,8 +401,14 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
             except item_downloader.ItemDownloadError as e:
                 download_error = str(e)
                 glog.log(f"Falha no download de {item_name}: {e}", section="download", level="ERROR")
+                if "cancelado" in download_error.lower():
+                    download_cancelled = True
+                    glog.log("Download cancelado pelo usuário; parando a fila.", section="download")
             finally:
                 active_downloads.pop(user.id, None)
+
+            if download_cancelled:
+                break
 
             if download_error is not None:
                 failed_items.append(f"{item_name} ({download_error})")
@@ -441,6 +452,18 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                 parse_mode="Markdown"
             )
             finish_status = "FALHOU_DOWNLOAD"
+            return
+
+        # Se o download foi cancelado pelo usuário, não prossegue para instalação
+        if download_cancelled:
+            glog.log("Download cancelado pelo usuário; instalação no PS4 ignorada.", section="download")
+            await safe_edit(
+                status_msg,
+                f"{summary_text}\n\n⏹️ **Download cancelado pelo usuário.**\n\n"
+                "O processo foi interrompido. Você pode tentar novamente com outro jogo.",
+                parse_mode="Markdown",
+            )
+            finish_status = "CANCELADO_USUARIO"
             return
 
         # 5. Instalação no PS4

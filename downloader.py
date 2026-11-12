@@ -502,7 +502,17 @@ async def download_file(
                     process.kill()
                 except Exception:
                     pass
-                await process.wait()
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=5.0)
+                except asyncio.TimeoutError:
+                    try:
+                        process.kill()
+                    except Exception:
+                        pass
+                    try:
+                        await process.wait()
+                    except Exception:
+                        pass
                 raise asyncio.CancelledError("Download cancelado pelo usuário")
 
             try:
@@ -748,7 +758,17 @@ async def _download_with_curl(
                 process.kill()
             except Exception:
                 pass
-            await process.wait()
+            try:
+                await asyncio.wait_for(process.wait(), timeout=5.0)
+            except asyncio.TimeoutError:
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+                try:
+                    await process.wait()
+                except Exception:
+                    pass
             raise asyncio.CancelledError("Download cancelado pelo usuário")
 
         try:
