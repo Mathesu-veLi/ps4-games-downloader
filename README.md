@@ -1,8 +1,9 @@
-# 🎮 PS4 Games Downloader & Installer Bot
+# 🎮 PS4 Games Downloader & Installer Bot (com Kitsune)
 
-Automação completa para solicitar jogos de PS4 via Telegram (ou CLI), buscar no catálogo dlpsgame.com, selecionar a melhor versão (priorizando idioma PT-BR e servidor Akirabox), resolver links de download pelo navegador (via Kitsune), baixar para o HDD com `aria2c`, extrair arquivos compactados e instalar remotamente no PS4 com o `DirectPackageInstaller`.
+Automação completa para solicitar jogos de PS4 via Telegram (ou CLI), buscar no catálogo dlpsgame.com, selecionar a melhor versão (priorizando idioma PT-BR e servidor Akirabox), resolver links de download pelo navegador (via Kitsune MCP), baixar para o HDD com `aria2c`, extrair arquivos compactados e instalar remotamente no PS4 com o `DirectPackageInstaller`.
 
 ---
+
 ## 🛠️ Como Funciona o Fluxo
 
 1. **Pedido**: Você envia o nome do jogo no Telegram (ex: `Bloodborne`).
@@ -17,12 +18,13 @@ Automação completa para solicitar jogos de PS4 via Telegram (ou CLI), buscar n
    * Ordem de tentativas: `aria2c` com 8 conexões (cabeçalhos de navegador, retomada pelo arquivo `.aria2`) → se falhar sem progresso, uma sonda com `curl` separa link expirado de recusa ao aria2c → `aria2c` de novo na URL final dos redirects → `curl` (1 conexão, com retomada) como último recurso.
    * Akirabox: o gateway (`akirabox.com/download/...`) redireciona para uma URL assinada do CDN (`download.akirabox.com`). Se o próprio aria2c segue esse redirect, o CDN responde 403; a URL obtida pelo `curl` funciona. Por isso o `curl` resolve o redirect antes e o aria2c (8 conexões) começa direto no CDN.
    * O status HTTP real de cada falha do aria2c aparece no log (`código 22 (HTTP 403)`). Um novo link do Akirabox só é resolvido quando o servidor recusa o link também para o `curl`.
-   * Testes: `python3 -m unittest tests.test_downloader` (requer `aria2c` e `curl`).
+   * Testes: `python3 -m unittest discover -s tests` (requer `aria2c` e `curl`).
    * Diagnóstico de recusas (403/429): `python3 scripts/diagnostico_akirabox.py "<URL da página>" --browser-ua "<navigator.userAgent do Zen>"` mostra o que o servidor responde a cada combinação de ferramenta, User-Agent e cookies, sem baixar o arquivo. Os logs mascaram tokens e cookies.
 6. **Descompactação Inteligente**: Sevier em `.rar` (inclusive multi-partes) ou `.zip`, o bot extrai com a senha correta e remove os arquivos compactados para liberar disco.
 7. **Instalação no PS4**: O bot checa se o console está ligado e dispara a instalação sequencialmente (Base ➔ Update ➔ DLCs) através do `DirectPackageInstaller.Desktop`. Se o PS4 estiver desligado, ele notifica no Telegram e aguarda você ligá-lo com um botão interativo!
 
 ---
+
 ## 📝 Logs de Execução
 
 Cada solicitação (via Telegram ou CLI) gera um arquivo de log próprio em `logs/`:
@@ -34,7 +36,7 @@ O log reúme, em ordem cronológica:
 
 * Contexto do ambiente (console, firmware, LLM, rede, espaço livre no HDD);
 * Busca no catálogo e páginas candidatas carregadas;
-* Prompt completo enviado à LLM e resposta bruta recebida;
+* Postagens candidatas formatadas (blocos por versão, com links por tipo e Akirabox primeiro), tamanho do prompt enviado à LLM (o texto das instruções não é gravado) e a resposta bruta recebida;
 * Versão, update e DLCs escolhidos, com as justificativas da IA;
 * URLs originais e links diretos resolvidos via Kitsune/Zen Browser;
 * Comandos executados (`aria2c`, `unrar`/`7z`, DirectPackageInstaller);
@@ -121,6 +123,7 @@ cd /home/veli/Projects/ps4-games-downloader
 ```
 
 ---
+
 ## ⚙️ Rodando como Serviço em Segundo Plano (Opcional)
 
 Se quiser que o bot inicie automaticamente com o computador, crie um serviço de usuário do systemd:
@@ -147,3 +150,11 @@ Ative com:
 systemctl --user daemon-reload
 systemctl --user enable --now ps4-downloader.service
 ```
+
+---
+
+## ⚠️ Dependência do Kitsune
+
+Esta branch exige que um navegador esteja **aberto** com a extensão **Kitsune** instalada e funcionando. O navegador pode ser o Zen Browser, Floorp ou qualquer outro baseado em Firefox que aceite a extensão. O bot se comunica com o navegador através do protocolo MCP do Kitsune para ler páginas e resolver links do Akirabox.
+
+Se você não quiser depender de navegador aberto nem de extensão, use a branch `remover-kitsune`, que resolve o Turnstile do Akirabox com um Chrome próprio via patchright.
