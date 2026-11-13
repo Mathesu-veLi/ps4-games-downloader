@@ -23,3 +23,4 @@ tqdm==4.70.1
 typing_extensions==4.16.0
 typing-inspection==0.4.5
 websockets==17.4
+patchright>=1.52,<2

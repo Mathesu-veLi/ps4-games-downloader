@@ -19,3 +19,6 @@ logs/
 # Estado de ferramentas de agente
 .dsh/
 .mnemon/
+
+# Perfil persistente do navegador que resolve o Turnstile
+.browser-profile/
