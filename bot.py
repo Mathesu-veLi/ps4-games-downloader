@@ -88,7 +88,7 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"💻 **PC Host:** {config.PC_IP}\n"
         f"💾 **Espaço Livre no HDD:** {free_gb} GB de {total_gb} GB\n"
         f"📁 **Pasta de Download:** `{config.DOWNLOAD_DIR}`\n"
-        f"🌐 **Site Catálogo:** `{config.SITE_BASE_URL}`"
+        f"🌐 **Site Catálogo:** `https://dlpsgame.com`"
     )
     await update.message.reply_text(msg, parse_mode="Markdown")
 

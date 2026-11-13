@@ -7,7 +7,6 @@ from bs4 import BeautifulSoup
 from kitsune import tools
 from kitsune.bridge_client import BridgeClient
 import httpx
-from config import SITE_BASE_URL
 
 logger = logging.getLogger(__name__)
 
@@ -132,7 +131,7 @@ async def search_games(query: str, limit: int = 5) -> list[dict]:
     """
     # Tenta variações da consulta até encontrar resultados compatíveis com PS4.
     for q in _query_variations(query):
-        search_url = f"{SITE_BASE_URL}/?s={urllib.parse.quote_plus(q)}"
+        search_url = f"https://dlpsgame.com/?s={urllib.parse.quote_plus(q)}"
         logger.info(f"Buscando jogos via Zen Browser (Kitsune): {search_url}")
 
         html = ""

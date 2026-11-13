@@ -11,6 +11,7 @@ from typing import Callable, Optional
 from urllib.parse import unquote, urlparse, urlsplit
 
 from config import DOWNLOAD_DIR, ARIA2C_MAX_CONNECTIONS, ARIA2C_SPLIT
+import config
 
 logger = logging.getLogger(__name__)
 
@@ -408,10 +409,10 @@ async def download_file(
             custom_filename=custom_filename,
             progress_callback=progress_callback,
             cancel_event=cancel_event,
-            password=os.getenv("FICHIER_DL_PASSWORD") or None,
-            proxy=os.getenv("FICHIER_DL_PROXY") or None,
-            timeout=int(os.getenv("FICHIER_DL_TIMEOUT", "60")),
-            overwrite=os.getenv("FICHIER_DL_OVERWRITE", "false").lower() in ("1", "true", "yes"),
+            password=config.FICHIER_DL_PASSWORD or None,
+            proxy=config.FICHIER_DL_PROXY or None,
+            timeout=config.FICHIER_DL_TIMEOUT,
+            overwrite=config.FICHIER_DL_OVERWRITE,
         )
 
     if use_curl:

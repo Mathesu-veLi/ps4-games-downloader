@@ -58,7 +58,7 @@ Analise todas as opções de update disponíveis na postagem vencedora:
 - Explique no campo "reason_for_update_choice" o motivo da escolha desse update considerando o console {ps4_model}.
 
 5. DLCs: Inclua todos os links de DLCs disponíveis para a versão escolhida (priorizando Akirabox).
-6. Senha (Password): Procure na página por texto indicando senha (ex: "Password: DLPSGAME.COM", "Password: ..."). Se não encontrar, defina como "{default_password}".
+6. Senha (Password): Procure na página por texto indicando senha (ex: "Password: DLPSGAME.COM", "Password: ..."). Se não encontrar, deixe como string vazia.
 
 RESPONDA OBRIGATORIAMENTE EM FORMATO JSON ESTRUTURADO COM O SEGUINTE ESQUEMA:
 {{
@@ -160,7 +160,7 @@ def get_provider(model_override: Optional[str] = None) -> BaseLLMProvider:
 
     elif provider == "kilo":
         if not api_key:
-            raise ValueError("KILO_API_KEY / LLM_API_KEY não configurada no .env para o provedor Kilo!")
+            raise ValueError("LLM_API_KEY não configurada no .env para o provedor Kilo!")
         kilo_url = base_url or "https://ai-gateway.kilo.ai/api/v1"
         kilo_model = model if model != "gemini-2.5-flash" else "particle-ai/particle-1:free"
         return OpenAICompatibleProvider(api_key=api_key, model=kilo_model, base_url=kilo_url)
@@ -236,10 +236,9 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
 
     prompt = PROMPT_TEMPLATE.format(
         query=query,
-        ps4_model=config.PS4_MODEL,
+        ps4_model=config.PS4_MODEL.value,
         ps4_firmware=config.PS4_FIRMWARE,
         ps4_hen_version=config.PS4_HEN_VERSION,
-        default_password=config.DEFAULT_ARCHIVE_PASSWORD,
         candidates_content=candidates_content,
         choice_instruction=choice_instruction,
         update_instruction=update_instruction,

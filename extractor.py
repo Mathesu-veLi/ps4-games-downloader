@@ -2,7 +2,7 @@ import asyncio
 import logging
 from pathlib import Path
 from typing import List, Optional
-from config import DEFAULT_ARCHIVE_PASSWORD
+
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ async def extract_and_cleanup(file_path: Path, password: Optional[str] = None) -
         return [file_path]
 
     extract_dir = file_path.parent
-    pwd = password or DEFAULT_ARCHIVE_PASSWORD
+    pwd = password or ""
     logger.info(f"Iniciando descompactação de {file_path.name} com senha: {pwd}")
 
     # Se for RAR (incluindo multi-parte part01.rar / part1.rar)

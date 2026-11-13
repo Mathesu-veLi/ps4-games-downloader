@@ -58,7 +58,7 @@ async def run_cli(query: str):
 
         glog.log(f"Iniciando execução CLI para '{query}'")
 
-        print(f"🔍 1. Pesquisando no catálogo ({config.SITE_BASE_URL})...")
+        print("🔍 1. Pesquisando no catálogo (https://dlpsgame.com)...")
         results = await catalog.search_games(query, limit=3)
         if not results:
             glog.log(f"Nenhum resultado encontrado para '{query}'.")
