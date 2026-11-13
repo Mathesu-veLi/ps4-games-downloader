@@ -36,6 +36,21 @@ pending_installations = {}
 # Eventos de cancelamento de download ativos por user_id
 active_downloads: dict[int, asyncio.Event] = {}
 
+# Arquivo de log dedicado para rastrear cliques no botão de cancelar
+CANCEL_LOG_FILE = Path(__file__).resolve().parent / "cancel_clicks.log"
+
+
+def _log_cancel_click(user_id: int, event_found: bool) -> None:
+    """Registra no arquivo de cancel_clicks.log cada clique no botão Cancelar."""
+    try:
+        from datetime import datetime
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        line = f"[{timestamp}] user_id={user_id} event_found={event_found}\n"
+        with open(CANCEL_LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line)
+    except Exception as e:
+        logger.warning(f"Não foi possível escrever no cancel_clicks.log: {e}")
+
 
 def is_user_authorized(user_id: int) -> bool:
     if not config.TELEGRAM_ALLOWED_USERS:
@@ -218,16 +233,28 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         existing_pkgs = [f for f in game_dir.glob("*.pkg") if f.stat().st_size > 1024]
         # Arquivos .pkg que têm um correspondente .aria2 indicam download interrompido
         # (o aria2c não terminou de gravar). Esses não contam como concluídos.
-        incomplete_pkg_stems = {
-            f.stem for f in game_dir.glob("*.aria2")
-        }
+        # Normaliza os stems removendo ambas as extensões (.aria2 e .pkg) para que
+        # a comparação com o stem do .pkg (que já não tem extensão) funcione.
+        incomplete_pkg_stems = set()
+        for f in game_dir.glob("*.aria2"):
+            name = f.name
+            if name.endswith(".aria2"):
+                name = name[:-len(".aria2")]
+            if name.endswith(".pkg"):
+                name = name[:-len(".pkg")]
+            incomplete_pkg_stems.add(name.lower())
+
         # Arquivos .unfinished (downloads interrompidos pelo engine do 1fichier-dl)
-        unfinished_files = {
-            f.stem for f in game_dir.glob("*.unfinished")
-        }
+        unfinished_stems = set()
+        for f in game_dir.glob("*.unfinished"):
+            name = f.name
+            if name.endswith(".unfinished"):
+                name = name[:-len(".unfinished")]
+            unfinished_stems.add(name.lower())
+
         existing_pkg_names = [
             f.name.lower() for f in existing_pkgs
-            if f.stem not in incomplete_pkg_stems and f.stem not in unfinished_files
+            if f.stem.lower() not in incomplete_pkg_stems and f.stem.lower() not in unfinished_stems
         ]
 
         def _already_downloaded(item_name: str) -> bool:
@@ -286,73 +313,83 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
                     )
                     already_downloaded_items.append(f"{dlc_label} [já baixado]")
 
-        if not download_queue:
-            glog.log("A LLM não retornou nenhum link de download válido para esta versão.")
-            finish_status = "SEM LINKS"
-            await safe_edit(status_msg, "❌ Nenhum link de download pôde ser extraído para esta versão.")
-            return
-
-        # Ordena por prioridade de servidor (Akirabox primeiro, 1file por último)
-        download_queue.sort(key=lambda item: _server_priority(item[1]))
-
-        # Remove URLs duplicadas (a LLM e a extração da página costumam retornar
-        # o mesmo espelho; antes o mesmo arquivo era baixado várias vezes).
-        deduped_queue = []
-        seen_queue_urls: set[str] = set()
-        for item_name, url in download_queue:
-            key = url.rstrip("/")
-            if key in seen_queue_urls:
-                glog.log(f"Espelho duplicado ignorado: {url}", section="download")
-                continue
-            seen_queue_urls.add(key)
-            deduped_queue.append((item_name, url))
-        download_queue = deduped_queue
-
-        # Pastas do Akirabox contêm vários arquivos (/file). Expande cada uma em
-        # itens separados; tratá-las como um único link resultava em 404.
-        expanded_queue = []
-        for item_name, raw_url in download_queue:
-            if "akirabox" in raw_url.lower() and "/folder" in raw_url.lower():
-                glog.log(f"Expandindo pasta Akirabox: {raw_url}", section="download")
-                try:
-                    folder_files = await resolver.resolve_akirabox_folder(raw_url)
-                except Exception as exc:
-                    glog.log(
-                        f"Falha ao expandir pasta Akirabox {raw_url}: {exc}",
-                        section="download", level="WARNING",
-                    )
-                    expanded_queue.append((item_name, raw_url))
-                else:
-                    for file_idx, file_url in enumerate(folder_files, start=1):
-                        expanded_queue.append((f"{item_name}.{file_idx}", file_url))
-            else:
-                expanded_queue.append((item_name, raw_url))
-        download_queue = expanded_queue
-
-        glog.section("4. Resolução de links e downloads")
-        glog.log_json(
-            "Fila de downloads",
-            [{"item": item_name, "url": url} for item_name, url in download_queue],
-        )
-        glog.log(f"Pasta de destino: {game_dir}")
-
-        # Mostra a fila de download na mensagem do Telegram
-        # Só exibe "Iniciando resolução..." se houver itens para baixar
-        if download_queue:
-            summary_text += "\n⏳ Iniciando resolução de links e download...\n\n📋 **Fila de Download:**\n"
-            for item_name, url in download_queue:
-                server = _server_name(url)
-                summary_text += f"• {md_escape(f'{item_name} [{server}]')}\n"
-            await safe_edit(status_msg, summary_text, parse_mode="Markdown")
-
         ordered_pkg_files = []
         failed_items: list[str] = []
         completed_items: list[str] = []
         download_cancelled = False
 
+        if not download_queue:
+            if already_downloaded_items:
+                glog.log("Todos os itens já foram baixados anteriormente. Prosseguindo para instalação no PS4.", section="download")
+                # Usa os PKGs já existentes na pasta para instalação direta no PS4
+                ordered_pkg_files = existing_pkgs[:]
+                glog.log(
+                    f"PKGs encontrados para instalação: {[p.name for p in ordered_pkg_files]}",
+                    section="download",
+                )
+            else:
+                glog.log("A LLM não retornou nenhum link de download válido para esta versão.")
+                finish_status = "SEM LINKS"
+                await safe_edit(status_msg, "❌ Nenhum link de download pôde ser extraído para esta versão.")
+                return
+
         # Adiciona itens já baixados ao histórico de concluídos
         for already_item in already_downloaded_items:
             completed_items.append(already_item)
+
+        if download_queue:
+            # Ordena por prioridade de servidor (Akirabox primeiro, 1file por último)
+            download_queue.sort(key=lambda item: _server_priority(item[1]))
+
+            # Remove URLs duplicadas (a LLM e a extração da página costumam retornar
+            # o mesmo espelho; antes o mesmo arquivo era baixado várias vezes).
+            deduped_queue = []
+            seen_queue_urls: set[str] = set()
+            for item_name, url in download_queue:
+                key = url.rstrip("/")
+                if key in seen_queue_urls:
+                    glog.log(f"Espelho duplicado ignorado: {url}", section="download")
+                    continue
+                seen_queue_urls.add(key)
+                deduped_queue.append((item_name, url))
+            download_queue = deduped_queue
+
+            # Pastas do Akirabox contêm vários arquivos (/file). Expande cada uma em
+            # itens separados; tratá-las como um único link resultava em 404.
+            expanded_queue = []
+            for item_name, raw_url in download_queue:
+                if "akirabox" in raw_url.lower() and "/folder" in raw_url.lower():
+                    glog.log(f"Expandindo pasta Akirabox: {raw_url}", section="download")
+                    try:
+                        folder_files = await resolver.resolve_akirabox_folder(raw_url)
+                    except Exception as exc:
+                        glog.log(
+                            f"Falha ao expandir pasta Akirabox {raw_url}: {exc}",
+                            section="download", level="WARNING",
+                        )
+                        expanded_queue.append((item_name, raw_url))
+                    else:
+                        for file_idx, file_url in enumerate(folder_files, start=1):
+                            expanded_queue.append((f"{item_name}.{file_idx}", file_url))
+                else:
+                    expanded_queue.append((item_name, raw_url))
+            download_queue = expanded_queue
+
+            glog.section("4. Resolução de links e downloads")
+            glog.log_json(
+                "Fila de downloads",
+                [{"item": item_name, "url": url} for item_name, url in download_queue],
+            )
+            glog.log(f"Pasta de destino: {game_dir}")
+
+            # Mostra a fila de download na mensagem do Telegram
+            # Só exibe "Iniciando resolução..." se houver itens para baixar
+            if download_queue:
+                summary_text += "\n⏳ Iniciando resolução de links e download...\n\n📋 **Fila de Download:**\n"
+                for item_name, url in download_queue:
+                    server = _server_name(url)
+                    summary_text += f"• {md_escape(f'{item_name} [{server}]')}\n"
+                await safe_edit(status_msg, summary_text, parse_mode="Markdown")
 
         # 4. Processa cada arquivo da fila
         for item_name, raw_url in download_queue:
@@ -568,6 +605,8 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
     if data.startswith("cancel_download_"):
         user_id = int(data.split("_")[2])
         cancel_event = active_downloads.get(user_id)
+        logger.info(f"Cancel requested for user {user_id}; event found: {cancel_event is not None}")
+        _log_cancel_click(user_id, cancel_event is not None)
         if cancel_event:
             cancel_event.set()
             await query.edit_message_text(

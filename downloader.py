@@ -342,7 +342,11 @@ def _build_aria2c_cmd(
         "--summary-interval=2",
         "--console-log-level=notice",
         "--enable-color=false",
-        "--file-allocation=none",
+        # Pré-aloca espaço contíguo no disco antes de baixar (falloc).
+        # Em HD mecânico quase cheio, --file-allocation=none escreve aos pedaços
+        # e fragmenta o arquivo, deixando o download muito lento.
+        "--file-allocation=falloc",
+        "--disk-cache=256M",  # agrupa escritas em disco (padrão do aria2c é 16M); mais rápido em HD
         "--allow-overwrite=true",
         "--auto-file-renaming=false",
         "--continue=true",  # retoma downloads interrompidos de onde parou
