@@ -70,12 +70,12 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Basta me enviar o nome de um jogo de PS4 que você deseja baixar (ex: `Bloodborne`).\n\n"
         "🔍 Eu pesquisarei no catálogo do seu site\n"
         "🧠 Selecionarei a melhor versão com voz/legenda em português e servidor Akirabox\n"
-        "🔗 Resolverei o link direto no Zen Browser (Kitsune)\n"
+        "🔗 Resolverei o link direto via HTTP\n"
         "⬇️ Baixarei em alta velocidade para o `/mnt/HDD`\n"
         "📦 Extrairei e removerei os arquivos compactados\n"
         "🚀 E instalarei diretamente no seu PS4 via DirectPackageInstaller!\n\n"
         "Comandos disponíveis:\n"
-        "/status - Verifica conexão com o PS4, Zen Browser e espaço no HDD\n"
+        "/status - Verifica conexão com o PS4 e espaço no HDD\n"
         "/help - Ajuda e instruções"
     )
     await update.message.reply_text(msg, parse_mode="Markdown")

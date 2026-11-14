@@ -119,7 +119,7 @@ async def main():
         url = args.direct_url
         cookies = dict(c.split("=", 1) for c in args.cookie if "=" in c)
     else:
-        import resolver  # só aqui: exige o navegador (Kitsune/Zen)
+        import resolver  # só aqui: exige automação de navegador
         resolved = (await resolver.resolve_download_urls(args.page_url, target_dir=None, custom_filename="arquivo"))[0]
         url, cookies = resolved.url, dict(resolved.cookies or {})
 

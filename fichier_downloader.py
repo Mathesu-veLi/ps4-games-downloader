@@ -1,6 +1,6 @@
 """
 Integração com o 1fichier-dl-cli (https://github.com/Mathesu-veLi/1fichier-dl.git)
-para baixar arquivos de 1fichier sem depender da automação de navegador (Kitsune/Zen).
+para baixar arquivos de 1fichier sem depender de automação de navegador.
 
 Usa o engine headless (core.download.engine.Downloader) do 1fichier-dl-cli, que
 resolve o link compartilhado para a URL direta temporária e faz a transferência
@@ -131,7 +131,7 @@ async def download_1fichier_file(
     Baixa um arquivo de 1fichier usando o engine do 1fichier-dl-cli.
 
     O engine resolve o link compartilhado para a URL direta temporária e faz a
-    transferência em um único passo, sem precisar de navegador (Kitsune/Zen).
+    transferência em um único passo, sem precisar de navegador.
     Suporta senha, proxy, retry automático e resume de downloads interrompidos.
 
     Retorna o Path do arquivo baixado.
