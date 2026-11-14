@@ -124,15 +124,59 @@ class GeminiProvider(BaseLLMProvider):
 
 
 class OpenAICompatibleProvider(BaseLLMProvider):
-    def __init__(self, api_key: str, model: str, base_url: Optional[str] = None):
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        base_url: Optional[str] = None,
+        default_headers: Optional[dict] = None,
+        strip_auth: bool = False,
+        auth_header_name: Optional[str] = None,
+        auth_header_value: Optional[str] = None,
+    ):
         from openai import OpenAI
-        self.client = OpenAI(
-            api_key=api_key or "local-placeholder",
-            base_url=base_url or None
-        )
+        import httpx
+
+        self._strip_auth = strip_auth
+        self._auth_header_name = auth_header_name
+        self._auth_header_value = auth_header_value
+        self._base_url = base_url or None
+
+        if strip_auth:
+            # Para o Kilo: faz requisições HTTP diretas com httpx, injetando X-API-Key
+            # e nunca enviando Authorization: Bearer (o gateway Kilo rejeita esse header).
+            self._http_client = httpx.Client(
+                headers={auth_header_name: auth_header_value, "Content-Type": "application/json"},
+                timeout=60.0,
+            )
+            self.client = None
+        else:
+            self.client = OpenAI(
+                api_key=api_key or "local-placeholder",
+                base_url=base_url or None,
+                default_headers=default_headers or {},
+            )
+            self._http_client = None
         self.model = model
 
     def generate_json(self, prompt: str) -> str:
+        if self._strip_auth:
+            # Requisição direta via httpx (sem cliente OpenAI, sem Authorization header)
+            url = f"{self._base_url}/chat/completions"
+            body = {
+                "model": self.model,
+                "messages": [
+                    {"role": "system", "content": "Você é um assistente extrator de dados JSON estrito."},
+                    {"role": "user", "content": prompt},
+                ],
+                "response_format": {"type": "json_object"},
+                "temperature": 0.1,
+            }
+            resp = self._http_client.post(url, json=body, timeout=60.0)
+            resp.raise_for_status()
+            data = resp.json()
+            return data["choices"][0]["message"]["content"]
+
         response = self.client.chat.completions.create(
             model=self.model,
             messages=[
@@ -163,7 +207,16 @@ def get_provider(model_override: Optional[str] = None) -> BaseLLMProvider:
             raise ValueError("LLM_API_KEY não configurada no .env para o provedor Kilo!")
         kilo_url = base_url or "https://ai-gateway.kilo.ai/api/v1"
         kilo_model = model if model != "gemini-2.5-flash" else "particle-ai/particle-1:free"
-        return OpenAICompatibleProvider(api_key=api_key, model=kilo_model, base_url=kilo_url)
+        # O gateway Kilo autentica via header X-API-Key (não Authorization: Bearer).
+        # Remove o Authorization do cliente OpenAI e injeta X-API-Key.
+        return OpenAICompatibleProvider(
+            api_key="placeholder",
+            model=kilo_model,
+            base_url=kilo_url,
+            strip_auth=True,
+            auth_header_name="X-API-Key",
+            auth_header_value=api_key,
+        )
 
     elif provider == "groq":
         groq_url = base_url or "https://api.groq.com/openai/v1"
