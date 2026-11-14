@@ -7,15 +7,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-try:  # o navegador (Kitsune) não é necessário para testar o fluxo
-    import kitsune  # noqa: F401
-except ImportError:
-    stub = types.ModuleType("kitsune")
-    stub.tools = types.SimpleNamespace()
-    bridge = types.ModuleType("kitsune.bridge_client")
-    bridge.BridgeClient = object
-    sys.modules.update({"kitsune": stub, "kitsune.bridge_client": bridge})
-
 import config  # noqa: E402
 import downloader  # noqa: E402
 import fichier_downloader  # noqa: E402
