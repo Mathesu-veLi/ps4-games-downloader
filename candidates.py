@@ -23,7 +23,7 @@ _DOWNLOAD_DOMAINS = (
 )
 
 
-def compact_html_for_llm(html: str, max_chars: int = 12000) -> str:
+def compact_html_for_llm(html: str, max_chars: int = 40000) -> str:
     """
     Reduz o HTML da página do jogo ao essencial para a LLM escolher a versão:
     - Remove scripts, estilos, iframes, botões, formulários, figuras.
