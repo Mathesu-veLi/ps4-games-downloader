@@ -6,14 +6,34 @@ from typing import Optional
 from urllib.parse import urljoin, urlparse
 from pathlib import Path
 
-from kitsune import tools
-from kitsune.bridge_client import BridgeClient
+import httpx
+from bs4 import BeautifulSoup
+import html as html_lib
 
 import config
 import fichier_downloader
 from downloader import mask_url
+from turnstile_solver import turnstile_solver, TurnstileSolverError
+from fastforward import resolve_shortlink
+
+# O Kitsune só é importado quando realmente vai ser usado, para o bot funcionar
+# mesmo sem o pacote/navegador Kitsune instalado.
+try:
+    from kitsune import tools  # type: ignore
+    from kitsune.bridge_client import BridgeClient  # type: ignore
+    _KITSUNE_AVAILABLE = True
+except Exception:  # pragma: no cover - kitsune pode não estar instalado
+    tools = None  # type: ignore
+    BridgeClient = None  # type: ignore
+    _KITSUNE_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
 
 
 class ResolverHumanCheckError(RuntimeError):
@@ -34,199 +54,93 @@ class ResolvedDownload:
 
 
 def _ensure_kitsune():
+    if not _KITSUNE_AVAILABLE:
+        raise RuntimeError("Kitsune não está instalado/disponível neste ambiente.")
     if not hasattr(tools, "client") or tools.client is None:
         tools.client = BridgeClient()
 
 
-def _page_links(tab_id: int) -> list[dict]:
-    """Links reais do DOM (href + texto). Não usa snapshot, que é truncado em 12k."""
-    try:
-        res = tools.browser_links(tab_id=tab_id)
-    except Exception as exc:
-        logger.debug(f"Falha ao ler links da aba {tab_id}: {exc}")
-        return []
-    if not res.get("ok", True):
-        logger.debug(f"browser_links falhou: {res}")
-        return []
-    return [link for link in (res.get("links") or []) if isinstance(link, dict)]
+async def _fetch_html(url: str, timeout: float = 30.0) -> str:
+    """Busca o HTML de uma página usando requisição HTTP direta (httpx)."""
+    async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=timeout) as client:
+        resp = await client.get(url)
+        resp.raise_for_status()
+        return resp.text
 
 
-def _page_text(tab_id: int) -> str:
-    try:
-        res = tools.browser_page_text(tab_id=tab_id)
-    except Exception as exc:
-        logger.debug(f"Falha ao ler texto da aba {tab_id}: {exc}")
-        return ""
-    return res.get("text", "") or ""
+def _extract_links_from_html(html: str, base_url: str) -> list[dict]:
+    """Extrai todos os links <a href> do HTML com texto visível."""
+    soup = BeautifulSoup(html, "html.parser")
+    links: list[dict] = []
+    for a in soup.find_all("a", href=True):
+        href = a.get("href", "").strip()
+        text = a.get_text(" ", strip=True)
+        if href:
+            absolute = urljoin(base_url, href)
+            links.append({"href": absolute, "text": text})
+    return links
 
 
-def _needs_human_check(tab_id: int) -> Optional[dict]:
-    """Retorna o hint de CAPTCHA/Turnstile do Kitsune, quando existir."""
-    try:
-        info = tools.browser_page_info(tab_id=tab_id)
-    except Exception:
-        return None
-    needs = info.get("needs_user") if isinstance(info, dict) else None
-    if isinstance(needs, dict) and needs.get("reason") in ("human_check", "sign_in"):
-        return needs
-    return None
+def _has_turnstile(html: str) -> bool:
+    """Indica se o HTML traz o widget do Cloudflare Turnstile."""
+    return bool(re.search(r"challenges\.cloudflare\.com|cf-turnstile|data-sitekey", html, re.I))
 
 
-def _extract_turnstile_sitekey(tab_id: int) -> Optional[str]:
-    """Extrai o sitekey do Cloudflare Turnstile da página.
-
-    Procura no snapshot da árvore de acessibilidade por iframes do
-    challenges.cloudflare.com com parâmetro sitekey, e também em
-    elementos div cf-turnstile com data-sitekey.
-    """
-    try:
-        snap = tools.browser_snapshot(tab_id=tab_id)
-    except Exception:
-        return None
-    tree = str(snap.get("snapshot", "")) if isinstance(snap, dict) else ""
-
-    # 1) iframe cross_origin src=".../turnstile/...?sitekey=0x..."
-    match = re.search(
-        r'src="[^"]*challenges\.cloudflare\.com[^"]*sitekey=([0-9A-Za-z]+)',
-        tree,
-    )
-    if match:
-        return match.group(1)
-
-    # 2) div cf-turnstile data-sitekey="0x..."
-    match = re.search(r'data-sitekey="([0-9A-Za-z]+)"', tree)
-    if match:
-        return match.group(1)
-
-    return None
-
-
-def _extract_akirabox_cookies(tab_id: int) -> dict:
-    """Extrai todos os cookies de sessão do navegador para o domínio akirabox.
-
-    Após resolver o Turnstile, o navegador tem cookies de sessão (incluindo
-    cookies de desafio Cloudflare e sessão do Akirabox) que são necessários
-    para baixar o link direto com aria2c/curl.
-    """
+def _extract_cookies_from_client(client: httpx.AsyncClient, host_hint: str = "") -> dict:
+    """Extrai cookies relevantes do cliente httpx para um domínio."""
     cookies: dict = {}
     try:
-        # Obtém todos os cookies do navegador (sem filtro de domínio)
-        res = tools.browser_cookies(op="get")
+        jar = client.cookies
+        for cookie in jar:
+            name = cookie.name or ""
+            value = cookie.value or ""
+            domain = (cookie.domain or "").lower()
+            if not name or not value:
+                continue
+            if not host_hint or host_hint in domain or "cloudflare" in domain or not domain:
+                cookies[name] = value
     except Exception as exc:
-        logger.debug(f"Não foi possível obter cookies: {exc}")
-        return cookies
-
-    if not res.get("ok", True):
-        logger.debug(f"browser_cookies falhou: {res}")
-        return cookies
-
-    for cookie in res.get("cookies", []) or []:
-        if not isinstance(cookie, dict):
-            continue
-        domain = (cookie.get("domain") or "").lower()
-        name = cookie.get("name") or ""
-        value = cookie.get("value") or ""
-        if not name or not value:
-            continue
-        # Aceita cookies de qualquer domínio relacionado ao akirabox/cloudflare
-        # ou sem domínio específico (cookies de sessão da página atual)
-        if "akirabox" in domain or "cloudflare" in domain or not domain:
-            cookies[name] = value
-
+        logger.debug(f"Não foi possível extrair cookies: {exc}")
     return cookies
 
 
-def _click_turnstile_widget(tab_id: int) -> bool:
-    """Clica no widget Turnstile da página para iniciar a verificação."""
-    # Tenta clicar no iframe do Turnstile primeiro
-    for selector in [
-        "iframe[src*='challenges.cloudflare.com']",
-        "div.cf-turnstile",
-        "[data-sitekey]",
-        "iframe[src*='turnstile']",
-    ]:
-        try:
-            res = tools.browser_click(selector=selector, tab_id=tab_id)
-            if res.get("ok"):
-                logger.info(f"Clique no Turnstile efetuado com seletor: {selector}")
-                return True
-        except Exception:
-            continue
-    return False
+_AKIRABOX_DOWNLOAD_RE = re.compile(
+    r"https?://(?:[\w-]+\.)?akirabox\.(?:com|to)/download/[^\s\"'<>]+"
+)
 
 
-async def _wait_for_turnstile_token(
-    tab_id: int, max_wait_seconds: int = 45
-) -> Optional[str]:
-    """Aguarda o token cf-turnstile-response aparecer na página.
+def _find_direct_download_url(html: str, base_url: str) -> Optional[str]:
+    """Procura o link direto /download/ do Akirabox nas âncoras ou no texto do HTML."""
+    for link in _extract_links_from_html(html, base_url):
+        href = link.get("href", "")
+        if _AKIRABOX_DOWNLOAD_RE.match(href):
+            return href
+    match = _AKIRABOX_DOWNLOAD_RE.search(html)
+    return html_lib.unescape(match.group(0)) if match else None
 
-    Após o clique no widget, o Cloudflare preenche um input hidden
-    ``<input name="cf-turnstile-response" value="TOKEN">`` e, no Akirabox,
-    habilita o botão de download. Polls o snapshot e os links da página.
-    Quando o botão de download fica habilitado, clica nele para obter o
-    link direto /download/.
-    """
-    deadline = asyncio.get_event_loop().time() + max_wait_seconds
-    turnstile_resolved = False
-    while asyncio.get_event_loop().time() < deadline:
-        await asyncio.sleep(2.0)
 
-        # 1) Verifica se o link direto de download já apareceu.
-        for link in _page_links(tab_id):
-            href = (link.get("href") or "").strip()
-            if not href or href.startswith("#"):
-                continue
-            if re.search(r"akirabox\.(?:com|to)/download/", href):
-                return href
+async def _get_page(url: str) -> tuple[str, dict]:
+    """Baixa a página por HTTP e devolve o HTML com os cookies de sessão do Akirabox."""
+    async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=30.0) as client:
+        resp = await client.get(url)
+        resp.raise_for_status()
+        return resp.text, _extract_cookies_from_client(client, "akirabox")
 
-        # 2) Verifica o texto da página por link direto de download.
-        text = _page_text(tab_id)
-        match = re.search(
-            r"https?://(?:download\.)?akirabox\.(?:com|to)/download/[^\s\"'<>]+",
-            text,
-        )
-        if match:
-            return match.group(0)
 
-        # 3) Turnstile resolvido: "Tick the box above first" sumiu.
-        #    Agora clica no botão de download para liberar o link /download/.
-        if not turnstile_resolved and "Tick the box above first" not in text:
-            turnstile_resolved = True
-            logger.info("Turnstile resolvido; clicando no botão de download.")
-            # Tenta clicar no botão de download
-            for selector in [
-                "button:has-text('Download')",
-                "a:has-text('Download')",
-                "button[class*='download']",
-                "a[class*='download']",
-            ]:
-                try:
-                    res = tools.browser_click(selector=selector, tab_id=tab_id)
-                    if res.get("ok"):
-                        logger.info(f"Clique no download efetuado: {selector}")
-                        break
-                except Exception:
-                    continue
-            await asyncio.sleep(3.0)
-            continue
-
-        # 4) Após clicar no download, o link /download/ deve aparecer.
-        if turnstile_resolved:
-            for link in _page_links(tab_id):
-                href = (link.get("href") or "").strip()
-                if not href or href.startswith("#"):
-                    continue
-                if re.search(r"akirabox\.(?:com|to)/download/", href):
-                    return href
-            text = _page_text(tab_id)
-            match = re.search(
-                r"https?://(?:download\.)?akirabox\.(?:com|to)/download/[^\s\"'<>]+",
-                text,
-            )
-            if match:
-                return match.group(0)
-
-    return None
+async def _resolve_akirabox_in_browser(url: str) -> ResolvedDownload:
+    """Passa o Turnstile num Chrome real (patchright) e lê o link /download/ da página."""
+    logger.info(f"Link /download/ não veio no HTML; resolvendo no navegador: {url}")
+    try:
+        resolution = await turnstile_solver.resolve_link(url)
+    except TurnstileSolverError as exc:
+        raise ResolverHumanCheckError(
+            f"Não consegui passar a verificação do Akirabox (Cloudflare Turnstile): {exc}"
+        ) from exc
+    logger.info(
+        f"Link direto resolvido no navegador: {resolution.url[:80]}... "
+        f"({len(resolution.cookies)} cookie(s) extraído(s))"
+    )
+    return ResolvedDownload(url=resolution.url, cookies=resolution.cookies)
 
 
 def _normalize_akirabox_share_url(url: str) -> str:
@@ -266,11 +180,41 @@ async def resolve_akirabox_folder(url: str, max_retries: int = 3) -> list[str]:
     tem sua própria página /file. A versão anterior adicionava "/file" à URL da
     pasta e recebia 404, derrubando todos os DLCs.
     """
-    _ensure_kitsune()
     normalized_url = _normalize_akirabox_share_url(url)
     if "/folder" not in normalized_url:
         raise RuntimeError(f"URL não é uma pasta do Akirabox: {url}")
 
+    last_error: Optional[Exception] = None
+
+    # Caminho com Kitsune (navegador Zen aberto com extensão).
+    if config.USE_KITSUNE and _KITSUNE_AVAILABLE:
+        try:
+            return await _resolve_akirabox_folder_kitsune(normalized_url, max_retries)
+        except Exception as exc:
+            last_error = exc
+            logger.warning(
+                f"Kitsune falhou ao expandir pasta Akirabox ({exc}). "
+                f"Tentando método sem navegador..."
+            )
+
+    # Caminho sem Kitsune (HTTP direto).
+    try:
+        return await _resolve_akirabox_folder_direct(normalized_url, max_retries)
+    except ResolverHumanCheckError:
+        raise
+    except Exception as exc:
+        if last_error:
+            raise RuntimeError(
+                f"Falha ao expandir pasta Akirabox (Kitsune: {last_error}; direto: {exc})"
+            ) from exc
+        raise
+
+
+async def _resolve_akirabox_folder_kitsune(
+    normalized_url: str, max_retries: int
+) -> list[str]:
+    """Expande pasta Akirabox usando o Kitsune (Zen Browser)."""
+    _ensure_kitsune()
     logger.info(f"Expandindo pasta Akirabox no Zen Browser via Kitsune: {normalized_url}")
     tab_id = None
     try:
@@ -306,6 +250,50 @@ async def resolve_akirabox_folder(url: str, max_retries: int = 3) -> list[str]:
                 logger.warning(f"Erro ao fechar aba {tab_id}: {e}")
 
 
+async def _resolve_akirabox_folder_direct(
+    normalized_url: str, max_retries: int
+) -> list[str]:
+    """Expande pasta Akirabox usando HTTP direto (sem navegador)."""
+    logger.info(f"Expandindo pasta Akirabox via HTTP direto: {normalized_url}")
+
+    last_error: Optional[Exception] = None
+    for attempt in range(max_retries + 1):
+        try:
+            html, _cookies = await _get_page(normalized_url)
+
+            shortlink = resolve_shortlink(html, normalized_url)
+            if shortlink:
+                logger.info(f"Encurtador resolvido: {shortlink}")
+                return [shortlink]
+
+            links = _extract_links_from_html(html, normalized_url)
+            file_links = _akirabox_file_links(links)
+            if file_links:
+                logger.info(
+                    f"Pasta Akirabox resolvida: {len(file_links)} arquivo(s) encontrado(s)."
+                )
+                return file_links
+
+            if _has_turnstile(html):
+                raise ResolverHumanCheckError(
+                    "Akirabox exige verificação humana (Cloudflare Turnstile) para listar a pasta: "
+                    f"{normalized_url}"
+                )
+
+            last_error = RuntimeError(
+                f"Nenhum link de arquivo encontrado na tentativa {attempt + 1}"
+            )
+        except ResolverHumanCheckError:
+            raise
+        except Exception as exc:
+            last_error = exc
+            logger.warning(f"Falha ao expandir pasta Akirabox (tentativa {attempt + 1}): {exc}")
+            if attempt < max_retries:
+                await asyncio.sleep(2.0)
+
+    raise RuntimeError(f"Nenhum arquivo encontrado na pasta Akirabox: {normalized_url}")
+
+
 async def resolve_akirabox_link(
     url: str,
     max_retries: int = 3,
@@ -313,22 +301,16 @@ async def resolve_akirabox_link(
     custom_filename: Optional[str] = None,
 ) -> ResolvedDownload:
     """
-    Usa o Kitsune MCP conectado ao Zen Browser para carregar a página do Akirabox e
-    obter a URL direta do download do .pkg.
+    Resolve um link de arquivo do Akirabox para a URL direta de download do .pkg.
 
-    A página atual do Akirabox usa Cloudflare Turnstile: o link "Download" fica
-    desabilitado ("Tick the box above first") até a verificação ser concluída.
-    Quando detectamos esse estado, resolvemos automaticamente clicando no widget.
+    Tenta primeiro pelo Kitsune (quando USE_KITSUNE=true). Se o Kitsune lançar erro
+    (ex.: navegador não aberto), cai no método sem navegador: HTTP direto e, se a
+    página só liberar o link depois do Cloudflare Turnstile, abre um Chrome real com
+    o patchright para passar a verificação e ler o link do DOM.
 
-    Se o link direto /download/ for obtido, retorna a URL + cookies para download
-    posterior via aria2c/curl (múltiplas conexões, rápido).
-
-    Se o link direto não estiver disponível e ``target_dir`` for fornecido, o download
-    é feito diretamente pelo navegador (que possui os cookies de sessão) e o arquivo
-    é salvo nesse diretório.
+    Devolve a URL + cookies de sessão para o download posterior via aria2c/curl.
+    Levanta ResolverHumanCheckError se o navegador não conseguir passar o Turnstile.
     """
-    _ensure_kitsune()
-
     normalized_url = _normalize_akirabox_share_url(url)
     if "/folder" in normalized_url:
         raise RuntimeError(
@@ -336,6 +318,37 @@ async def resolve_akirabox_link(
             f"não resolvida como arquivo único: {normalized_url}"
         )
 
+    last_error: Optional[Exception] = None
+
+    # Caminho com Kitsune (navegador Zen aberto com extensão).
+    if config.USE_KITSUNE and _KITSUNE_AVAILABLE:
+        try:
+            return await _resolve_akirabox_link_kitsune(normalized_url, max_retries)
+        except Exception as exc:
+            last_error = exc
+            logger.warning(
+                f"Kitsune falhou ao resolver link Akirabox ({exc}). "
+                f"Tentando método sem navegador..."
+            )
+
+    # Caminho sem Kitsune (HTTP direto + patchright para Turnstile).
+    try:
+        return await _resolve_akirabox_link_direct(normalized_url, max_retries)
+    except ResolverHumanCheckError:
+        raise
+    except Exception as exc:
+        if last_error:
+            raise RuntimeError(
+                f"Falha ao resolver link Akirabox (Kitsune: {last_error}; direto: {exc})"
+            ) from exc
+        raise
+
+
+async def _resolve_akirabox_link_kitsune(
+    normalized_url: str, max_retries: int
+) -> ResolvedDownload:
+    """Resolve link Akirabox usando o Kitsune (Zen Browser)."""
+    _ensure_kitsune()
     logger.info(f"Resolvendo link Akirabox no Zen Browser via Kitsune: {normalized_url}")
     tab_id = None
 
@@ -351,7 +364,6 @@ async def resolve_akirabox_link(
         direct_download_url = None
         human_check_seen = False
 
-        # Aguarda a hidratação do Next.js e, se necessário, o Turnstile.
         for _attempt in range(max_retries + 5):
             await asyncio.sleep(1.5)
 
@@ -392,40 +404,30 @@ async def resolve_akirabox_link(
             if human_check_seen and not direct_download_url:
                 clicked = _click_turnstile_widget(tab_id)
                 if clicked:
-                    # Aguarda o link direto aparecer após o clique no Turnstile
                     token_url = await _wait_for_turnstile_token(tab_id)
                     if token_url:
                         direct_download_url = token_url
                         break
-                    # Se não obteve link direto, aguarda mais um pouco
-                    # (o link /download/ pode aparecer após o Turnstile ser resolvido)
                     await asyncio.sleep(3.0)
                     continue
                 else:
-                    logger.warning(
-                        "Não foi possível clicar no widget Turnstile."
-                    )
+                    logger.warning("Não foi possível clicar no widget Turnstile.")
                     break
 
             if "Tick the box above first" in text and not human_check_seen:
                 human_check_seen = True
 
-        if human_check_seen and not direct_download_url and not target_dir:
+        if human_check_seen and not direct_download_url:
             raise ResolverHumanCheckError(
                 "Akirabox exige verificação humana (Cloudflare Turnstile) antes de liberar "
                 f"o download. Resolva no Zen Browser ou use outro espelho: {normalized_url}"
             )
 
-        if not direct_download_url and not target_dir:
+        if not direct_download_url:
             raise RuntimeError(
                 f"Não foi possível localizar o link direto de download do Akirabox na página: {normalized_url}"
             )
 
-        # Retorna a URL direta + cookies para download posterior.
-        # O download é feito pelo downloader.download_file direto com
-        # aria2c/curl usando estes cookies (múltiplas conexões, retomada
-        # automática, sem diálogo de "salvar como). O navegador (Kitsune/Zen)
-        # serve apenas de fallback quando o download direto falha.
         cookies = _extract_akirabox_cookies(tab_id)
         logger.info(
             f"Link direto resolvido com sucesso: {direct_download_url[:80]}... "
@@ -441,14 +443,80 @@ async def resolve_akirabox_link(
                 logger.warning(f"Erro ao fechar aba {tab_id}: {e}")
 
 
+async def _resolve_akirabox_link_direct(
+    normalized_url: str, max_retries: int
+) -> ResolvedDownload:
+    """Resolve link Akirabox usando HTTP direto + patchright para Turnstile."""
+    logger.info(f"Resolvendo link Akirabox via HTTP direto: {normalized_url}")
+
+    last_error: Optional[Exception] = None
+    for attempt in range(max_retries + 1):
+        try:
+            html, cookies = await _get_page(normalized_url)
+
+            shortlink = resolve_shortlink(html, normalized_url)
+            if shortlink:
+                logger.info(f"Encurtador resolvido: {shortlink}")
+                return ResolvedDownload(url=shortlink)
+
+            direct_download_url = _find_direct_download_url(html, normalized_url)
+            if direct_download_url:
+                logger.info(
+                    f"Link direto resolvido com sucesso: {direct_download_url[:80]}... "
+                    f"({len(cookies)} cookie(s) extraído(s))"
+                )
+                return ResolvedDownload(url=direct_download_url, cookies=cookies)
+
+            # A página do Akirabox é montada por JavaScript e só libera o link /download/
+            # depois do Turnstile: o HTML bruto nunca o traz. Passar para o navegador real.
+            return await _resolve_akirabox_in_browser(normalized_url)
+
+        except ResolverHumanCheckError:
+            raise
+        except Exception as exc:
+            last_error = exc
+            logger.warning(f"Falha ao resolver link Akirabox (tentativa {attempt + 1}): {exc}")
+            if attempt < max_retries:
+                await asyncio.sleep(2.0)
+
+    if last_error:
+        raise last_error
+    raise RuntimeError(f"Não foi possível localizar o link direto de download do Akirabox: {normalized_url}")
+
+
 async def resolve_1fichier_link(url: str, max_wait_seconds: int = 70) -> str:
     """
-    Usa o Kitsune MCP conectado ao Zen Browser para navegar pela página do 1fichier,
-    esperar o countdown do download gratuito, clicar no botão e obter o link direto
-    do servidor de arquivos (ex: https://c-3.1fichier.com/...).
+    Resolve um link compartilhado do 1fichier para a URL direta de download.
 
-    O link direto do 1fichier expira rapidamente, então deve ser usado imediatamente.
+    Tenta primeiro pelo Kitsune (quando USE_KITSUNE=true). Se o Kitsune lançar erro,
+    cai no engine do 1fichier-dl (sem navegador) via ``resolve_1fichier_link_engine``.
     """
+    last_error: Optional[Exception] = None
+
+    # Caminho com Kitsune (navegador Zen aberto com extensão).
+    if config.USE_KITSUNE and _KITSUNE_AVAILABLE:
+        try:
+            return await _resolve_1fichier_link_kitsune(url, max_wait_seconds)
+        except Exception as exc:
+            last_error = exc
+            logger.warning(
+                f"Kitsune falhou ao resolver link 1fichier ({exc}). "
+                f"Tentando engine sem navegador..."
+            )
+
+    # Caminho sem Kitsune (engine 1fichier-dl, sem navegador).
+    try:
+        return await resolve_1fichier_link_engine(url)
+    except Exception as exc:
+        if last_error:
+            raise RuntimeError(
+                f"Falha ao resolver link 1fichier (Kitsune: {last_error}; engine: {exc})"
+            ) from exc
+        raise
+
+
+async def _resolve_1fichier_link_kitsune(url: str, max_wait_seconds: int) -> str:
+    """Resolve link 1fichier usando o Kitsune (Zen Browser)."""
     _ensure_kitsune()
 
     logger.info(f"Resolvendo link 1fichier no Zen Browser via Kitsune: {url}")
@@ -471,8 +539,7 @@ async def resolve_1fichier_link(url: str, max_wait_seconds: int = 70) -> str:
             await asyncio.sleep(5)
 
             # Só aceita o host temporário de arquivo (c-*/a-*.1fichier.com).
-            # Qualquer outro link da página é propaganda/navegação (a versão
-            # anterior chegou a retornar a Play Store como se fosse o download).
+            # Qualquer outro link da página é propaganda/navegação.
             for link in _page_links(tab_id):
                 href = (link.get("href") or "").strip()
                 if direct_host_re.search(href):
@@ -582,13 +649,38 @@ def _extract_file_host_links(links: list[dict], text: str) -> list[str]:
 
 async def resolve_downloadgameps3_link(url: str, max_retries: int = 3) -> str:
     """
-    Acessa uma página do downloadgameps3.net/com via Kitsune e extrai o link
-    real de download (1fichier, ranoz.gg, mediafire, etc.).
+    Acessa uma página do downloadgameps3.net/com e extrai o link real de download
+    (1fichier, ranoz.gg, mediafire, etc.).
 
-    O downloadgameps3 é um agregador: a página /archives/XXXX lista links em
-    texto puro (não em âncoras), por isso a versão anterior que só olhava o
-    snapshot não encontrava nada. Aqui lemos o texto renderizado e os links do DOM.
+    Tenta primeiro pelo Kitsune (quando USE_KITSUNE=true). Se o Kitsune lançar erro,
+    cai no método HTTP direto com FastForward para resolver encurtadores.
     """
+    last_error: Optional[Exception] = None
+
+    # Caminho com Kitsune (navegador Zen aberto com extensão).
+    if config.USE_KITSUNE and _KITSUNE_AVAILABLE:
+        try:
+            return await _resolve_downloadgameps3_link_kitsune(url, max_retries)
+        except Exception as exc:
+            last_error = exc
+            logger.warning(
+                f"Kitsune falhou ao resolver DownloadGamePS3 ({exc}). "
+                f"Tentando método HTTP direto..."
+            )
+
+    # Caminho sem Kitsune (HTTP direto + FastForward).
+    try:
+        return await _resolve_downloadgameps3_link_direct(url, max_retries)
+    except Exception as exc:
+        if last_error:
+            raise RuntimeError(
+                f"Falha ao resolver DownloadGamePS3 (Kitsune: {last_error}; direto: {exc})"
+            ) from exc
+        raise
+
+
+async def _resolve_downloadgameps3_link_kitsune(url: str, max_retries: int) -> str:
+    """Resolve página DownloadGamePS3 usando o Kitsune (Zen Browser)."""
     _ensure_kitsune()
 
     logger.info(f"Resolvendo página DownloadGamePS3 via Kitsune: {url}")
@@ -632,6 +724,44 @@ async def resolve_downloadgameps3_link(url: str, max_retries: int = 3) -> str:
                 logger.warning(f"Erro ao fechar aba {tab_id}: {e}")
 
 
+async def _resolve_downloadgameps3_link_direct(url: str, max_retries: int) -> str:
+    """Resolve página DownloadGamePS3 usando HTTP direto + FastForward."""
+    logger.info(f"Resolvendo página DownloadGamePS3 via HTTP direto: {url}")
+
+    last_error: Optional[Exception] = None
+    for attempt in range(max_retries + 1):
+        try:
+            html = await _fetch_html(url, timeout=30.0)
+
+            # Tentativa de resolver encurtador de link (FastForward logic)
+            shortlink = resolve_shortlink(html, url)
+            if shortlink:
+                logger.info(f"Encurtador resolvido: {shortlink}")
+                return shortlink
+
+            links = _extract_links_from_html(html, url)
+            text = BeautifulSoup(html, "html.parser").get_text(" ", strip=True)
+            found = _extract_file_host_links(links, text)
+            if found:
+                logger.info(
+                    f"Link de download encontrado na página DownloadGamePS3: {found[0][:80]}..."
+                )
+                return found[0]
+
+            last_error = RuntimeError(
+                f"Nenhum link de hospedagem encontrado na tentativa {attempt + 1}"
+            )
+        except Exception as exc:
+            last_error = exc
+            logger.warning(f"Falha ao resolver DownloadGamePS3 (tentativa {attempt + 1}): {exc}")
+            if attempt < max_retries:
+                await asyncio.sleep(2.0)
+
+    if last_error:
+        raise last_error
+    raise RuntimeError(f"Não foi possível encontrar link de download na página: {url}")
+
+
 async def resolve_download_urls(
     url: str,
     target_dir: Optional[Path] = None,
@@ -672,7 +802,7 @@ async def resolve_download_urls(
                         f"Arquivo 1fichier protegido por senha e a senha configurada "
                         f"(FICHIER_DL_PASSWORD) está ausente/incorreta: {exc}"
                     ) from exc
-                logger.warning(f"Engine 1fichier-dl falhou, tentando Kitsune: {exc}")
+                logger.warning(f"Engine 1fichier-dl falhou ({exc}), tentando Kitsune/sem navegador.")
         direct = await resolve_1fichier_link(url)
         return [ResolvedDownload(url=direct)]
 

@@ -4,9 +4,20 @@ import urllib.parse
 import logging
 import base64
 from bs4 import BeautifulSoup
-from kitsune import tools
-from kitsune.bridge_client import BridgeClient
 import httpx
+
+import config
+
+# O Kitsune só é importado quando realmente vai ser usado, para o bot funcionar
+# mesmo sem o pacote/navegador Kitsune instalado.
+try:
+    from kitsune import tools  # type: ignore
+    from kitsune.bridge_client import BridgeClient  # type: ignore
+    _KITSUNE_AVAILABLE = True
+except Exception:  # pragma: no cover - kitsune pode não estar instalado
+    tools = None  # type: ignore
+    BridgeClient = None  # type: ignore
+    _KITSUNE_AVAILABLE = False
 
 logger = logging.getLogger(__name__)
 
@@ -17,8 +28,27 @@ HEADERS = {
 
 
 def _ensure_kitsune():
+    if not _KITSUNE_AVAILABLE:
+        raise RuntimeError("Kitsune não está instalado/disponível neste ambiente.")
     if not hasattr(tools, "client") or tools.client is None:
         tools.client = BridgeClient()
+
+
+async def _fetch_html(url: str, selector: str = "body", wait_seconds: float = 1.5) -> str:
+    """
+    Busca o HTML de uma página.
+
+    Quando ``config.USE_KITSUNE`` é verdadeiro e o Kitsune está disponível,
+    tenta primeiro pelo navegador Zen via Kitsune MCP. Em caso de erro (ex.:
+    navegador não aberto), faz fallback para requisição HTTP direta (httpx).
+    Quando ``USE_KITSUNE`` é falso, vai direto para o HTTP direto.
+    """
+    if config.USE_KITSUNE and _KITSUNE_AVAILABLE:
+        try:
+            return await _fetch_html_via_kitsune(url, selector=selector, wait_seconds=wait_seconds)
+        except Exception as exc:
+            logger.warning(f"Kitsune indisponível para {url} ({e if (e := exc) else exc}). Usando fallback HTTP direto.")
+    return await _fetch_html_direct(url)
 
 
 async def _fetch_html_via_kitsune(url: str, selector: str = "body", wait_seconds: float = 1.5) -> str:
@@ -56,6 +86,17 @@ async def _fetch_html_via_kitsune(url: str, selector: str = "body", wait_seconds
                 tools.browser_tabs(action="close", tab_id=tab_id)
             except Exception as e:
                 logger.warning(f"Erro ao fechar aba {tab_id}: {e}")
+
+
+async def _fetch_html_direct(url: str, timeout: float = 20.0) -> str:
+    """
+    Busca o HTML de uma pagina usando requisicao HTTP direta (httpx),
+    sem depender de navegador.
+    """
+    async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=timeout) as client:
+        resp = await client.get(url)
+        resp.raise_for_status()
+        return resp.text
 
 
 def _decode_secure_data_elements(soup: BeautifulSoup):
@@ -132,17 +173,9 @@ async def search_games(query: str, limit: int = 5) -> list[dict]:
     # Tenta variações da consulta até encontrar resultados compatíveis com PS4.
     for q in _query_variations(query):
         search_url = f"https://dlpsgame.com/?s={urllib.parse.quote_plus(q)}"
-        logger.info(f"Buscando jogos via Zen Browser (Kitsune): {search_url}")
+        logger.info(f"Buscando jogos: {search_url}")
 
-        html = ""
-        try:
-            html = await _fetch_html_via_kitsune(search_url, selector="body", wait_seconds=1.5)
-        except Exception as e:
-            logger.warning(f"Kitsune indisponível para busca ({e}). Usando fallback httpx.")
-            async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=20.0) as client:
-                resp = await client.get(search_url)
-                html = resp.text
-
+        html = await _fetch_html(search_url, selector="body", wait_seconds=1.5)
         soup = BeautifulSoup(html, "html.parser")
         raw_results = []
 
@@ -213,19 +246,13 @@ async def search_games(query: str, limit: int = 5) -> list[dict]:
 
 async def get_game_page_content(page_url: str) -> dict:
     """
-    Obtém o conteúdo HTML da página do jogo SEMPRE a partir do Kitsune (Zen Browser),
-    garantindo que todos os scripts, descriptografias de links e extensões rodem.
+    Obtém o conteúdo HTML da página do jogo.
+    Tenta primeiro pelo Kitsune (quando USE_KITSUNE=true) e, em caso de erro,
+    usa requisição HTTP direta como fallback.
     """
-    logger.info(f"Carregando página do jogo via Zen Browser (Kitsune): {page_url}")
+    logger.info(f"Carregando página do jogo: {page_url}")
 
-    html = ""
-    try:
-        html = await _fetch_html_via_kitsune(page_url, selector=".post-body", wait_seconds=2.0)
-    except Exception as e:
-        logger.warning(f"Kitsune indisponível para carregar post ({e}). Usando fallback httpx.")
-        async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=20.0) as client:
-            resp = await client.get(page_url)
-            html = resp.text
+    html = await _fetch_html(page_url, selector=".post-body", wait_seconds=2.0)
 
     soup = BeautifulSoup(html, "html.parser")
     _decode_secure_data_elements(soup)

@@ -13,7 +13,7 @@ Automação completa para solicitar jogos de PS4 via Telegram (ou CLI), buscar n
    * 2º Prioridade: Legendas em Português (USA > EUR).
    * Servidor: Preferência absoluta para **Akirabox**.
    * Identifica links de Jogo Base, Update oficial e DLCs, além da senha dos arquivos.
-4. **Resolução de Link com Kitsune**: O bot abre uma aba em segundo plano no seu navegador preferido (via Kitsune MCP), onde os scripts do Akirabox geram a URL direta do CDN.
+4. **Resolução de Link com Kitsune (com fallback)**: O bot tenta primeiro pelo navegador via Kitsune MCP. Se o Kitsune não estiver disponível (ex.: navegador não aberto), cai automaticamente no método sem navegador (HTTP direto + Chrome via patchright para o Turnstile do Akirabox). Controlado por `USE_KITSUNE` no `.env`.
 5. **Download em Alta Velocidade**: O `aria2c` baixa os pacotes diretamente para a pasta configurada no `.env` (padrão: `/mnt/HDD/Downloads/PS4`, economizando o espaço do sistema).
    * Ordem de tentativas: `aria2c` com 8 conexões (cabeçalhos de navegador, retomada pelo arquivo `.aria2`) → se falhar sem progresso, uma sonda com `curl` separa link expirado de recusa ao aria2c → `aria2c` de novo na URL final dos redirects → `curl` (1 conexão, com retomada) como último recurso.
    * Akirabox: o gateway (`akirabox.com/download/...`) redireciona para uma URL assinada do CDN (`download.akirabox.com`). Se o próprio aria2c segue esse redirect, o CDN responde 403; a URL obtida pelo `curl` funciona. Por isso o `curl` resolve o redirect antes e o aria2c (8 conexões) começa direto no CDN.
@@ -83,7 +83,7 @@ LLM_FALLBACK_MODELS=reflection/beam-free,kilo-auto/free
 Instale no sistema antes de usar:
 
 * `aria2c`, `curl`, `unrar`, `7z` (disponíveis no gerenciador de pacotes da sua distro)
-* **Navegador** em execução com a extensão **Kitsune** (funciona com Zen Browser, Floorp ou qualquer Firefox-based). O navegador deve estar **aberto** para resolver links do Akirabox via Cloudflare Turnstile.
+* **Navegador** em execução com a extensão **Kitsune** (funciona com Zen Browser, Floorp ou qualquer Firefox-based). Necessário apenas quando `USE_KITSUNE=true` (padrão). Quando `USE_KITSUNE=false`, o bot usa o método sem navegador: Google Chrome + `patchright` (e `Xvfb` no Linux para esconder a janela).
 * `DirectPackageInstaller.Desktop` instalado na máquina
 * (Opcional) Clone do [1fichier-dl-cli](https://github.com/Mathesu-veLi/1fichier-dl.git) para baixar links 1fichier sem depender do navegador.
 * Uma chave de API de um provedor LLM (Gemini, Kilo, Groq, OpenRouter, Ollama, DeepSeek ou outro compatível com OpenAI).
@@ -159,9 +159,15 @@ systemctl --user enable --now ps4-downloader.service
 
 ---
 
-## ⚠️ Dependência do Kitsune
+## ⚠️ Modo de operação (Kitsune vs sem navegador)
 
-Este fluxo exige que um navegador esteja **aberto** com a extensão **Kitsune** instalada e funcionando (Zen Browser, Floorp ou outro Firefox-based). O bot se comunica com o navegador através do protocolo MCP do Kitsune para ler páginas e resolver links do Akirabox (incluindo a verificação Cloudflare Turnstile).
+Por padrão (`USE_KITSUNE=true`), o bot usa o **Kitsune MCP** (navegador Zen/Firefox aberto com a extensão Kitsune) para resolver links do Akirabox e do catálogo. Se o Kitsune não estiver disponível (ex.: navegador não aberto ou extensão desconectada), o bot faz **fallback automático** para o método sem navegador:
+
+* **Busca no catálogo e páginas de jogo**: requisição HTTP direta via `httpx`.
+* **Akirabox (Turnstile)**: HTTP direto; se o link `/download/` só aparecer após o Turnstile, abre o **Chrome via patchright** para passar a verificação e ler o link.
+* **1fichier**: engine do `1fichier-dl-cli` (sem navegador).
+
+Para forçar o método sem navegador, defina `USE_KITSUNE=false` no `.env`. Nesse caso é necessário ter o Google Chrome instalado (`patchright install chrome`) e, no Linux, o `Xvfb` para o Chrome rodar escondido.
 
 Links do servidor **1fichier** podem ser baixados sem navegador, usando o engine do [1fichier-dl-cli](https://github.com/Mathesu-veLi/1fichier-dl.git) — ative com `FICHIER_DL_USE_ENGINE=true` no `.env` e clone o repositório em `~/Projects/1fichier-dl-cli`.
 

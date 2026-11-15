@@ -99,6 +99,27 @@ FICHIER_DL_OVERWRITE = False
 FICHIER_DL_USE_ENGINE = True
 
 # ===========================================================================
+# KITSUNE / FALLBACK
+# ===========================================================================
+# Define se o fluxo de resolução usa o Kitsune (navegador Zen/Firefox aberto
+# com a extensão Kitsune) ou o método sem navegador (httpx + patchright para
+# Akirabox / fastforward para agregadores). Quando verdadeiro, o Kitsune é
+# tentado primeiro e, em caso de erro, cai no método sem navegador.
+USE_KITSUNE = os.getenv("USE_KITSUNE", "true").lower() == "true"
+
+# ===========================================================================
+# TURNSTILE (Akirabox via patchright + Chrome real) — usado no caminho sem Kitsune
+# ===========================================================================
+TURNSOLVE_ENABLED = True
+TURNSOLVE_HEADLESS = False
+TURNSOLVE_VIRTUAL_DISPLAY = True
+TURNSOLVE_BROWSER_TYPE = "chrome"  # chrome, msedge ou chromium
+TURNSOLVE_PROFILE_DIR = BASE_DIR / ".browser-profile"
+TURNSOLVE_USERAGENT = ""
+TURNSOLVE_TIMEOUT = 60
+TURNSOLVE_MAX_ATTEMPTS = 6
+
+# ===========================================================================
 # LOGS
 # ===========================================================================
 LOGS_DIR = BASE_DIR / "logs"
