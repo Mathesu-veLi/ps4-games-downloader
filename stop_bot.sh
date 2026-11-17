@@ -13,17 +13,14 @@ PID_FILE="$PROJECT_DIR/bot.pid"
 
 echo "🛑 Parando o bot do PS4 Games Downloader..."
 
-# Diretório de download configurado no .env (para identificar downloads relacionados)
+# Diretório de download configurado em config.py (para identificar downloads relacionados)
+PYTHON_BIN="$PROJECT_DIR/.venv/bin/python"
+[[ -x "$PYTHON_BIN" ]] || PYTHON_BIN="$(command -v python3 || true)"
 DOWNLOAD_DIR=""
-if [[ -f "$PROJECT_DIR/.env" ]]; then
-    DOWNLOAD_DIR="$(grep -E '^DOWNLOAD_DIR=' "$PROJECT_DIR/.env" | cut -d= -f2- | sed 's/^"//;s/"$//' || true)"
-    if [[ "$DOWNLOAD_DIR" == \~* ]]; then
-        DOWNLOAD_DIR="${HOME}/${DOWNLOAD_DIR#\~}"
-    fi
-    if [[ -z "$DOWNLOAD_DIR" ]]; then
-        DOWNLOAD_DIR="$PROJECT_DIR"
-    fi
-else
+if [[ -n "$PYTHON_BIN" ]]; then
+    DOWNLOAD_DIR="$(cd "$PROJECT_DIR" && "$PYTHON_BIN" -c 'import config; print(config.DOWNLOAD_DIR)' 2>/dev/null || true)"
+fi
+if [[ -z "$DOWNLOAD_DIR" ]]; then
     DOWNLOAD_DIR="$PROJECT_DIR"
 fi
 
