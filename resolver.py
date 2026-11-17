@@ -60,6 +60,197 @@ def _ensure_kitsune():
         tools.client = BridgeClient()
 
 
+def _page_links(tab_id: int) -> list[dict]:
+    """Links reais do DOM (href + texto). Não usa snapshot, que é truncado em 12k."""
+    try:
+        res = tools.browser_links(tab_id=tab_id)
+    except Exception as exc:
+        logger.debug(f"Falha ao ler links da aba {tab_id}: {exc}")
+        return []
+    if not res.get("ok", True):
+        logger.debug(f"browser_links falhou: {res}")
+        return []
+    return [link for link in (res.get("links") or []) if isinstance(link, dict)]
+
+
+def _page_text(tab_id: int) -> str:
+    try:
+        res = tools.browser_page_text(tab_id=tab_id)
+    except Exception as exc:
+        logger.debug(f"Falha ao ler texto da aba {tab_id}: {exc}")
+        return ""
+    return res.get("text", "") or ""
+
+
+def _needs_human_check(tab_id: int) -> Optional[dict]:
+    """Retorna o hint de CAPTCHA/Turnstile do Kitsune, quando existir."""
+    try:
+        info = tools.browser_page_info(tab_id=tab_id)
+    except Exception:
+        return None
+    needs = info.get("needs_user") if isinstance(info, dict) else None
+    if isinstance(needs, dict) and needs.get("reason") in ("human_check", "sign_in"):
+        return needs
+    return None
+
+
+def _extract_turnstile_sitekey(tab_id: int) -> Optional[str]:
+    """Extrai o sitekey do Cloudflare Turnstile da página.
+
+    Procura no snapshot da árvore de acessibilidade por iframes do
+    challenges.cloudflare.com com parâmetro sitekey, e também em
+    elementos div cf-turnstile com data-sitekey.
+    """
+    try:
+        snap = tools.browser_snapshot(tab_id=tab_id)
+    except Exception:
+        return None
+    tree = str(snap.get("snapshot", "")) if isinstance(snap, dict) else ""
+
+    # 1) iframe cross_origin src=".../turnstile/...?sitekey=0x..."
+    match = re.search(
+        r'src="[^"]*challenges\.cloudflare\.com[^"]*sitekey=([0-9A-Za-z]+)',
+        tree,
+    )
+    if match:
+        return match.group(1)
+
+    # 2) div cf-turnstile data-sitekey="0x..."
+    match = re.search(r'data-sitekey="([0-9A-Za-z]+)"', tree)
+    if match:
+        return match.group(1)
+
+    return None
+
+
+def _click_turnstile_widget(tab_id: int) -> bool:
+    """Clica no widget Turnstile da página para iniciar a verificação."""
+    # Tenta clicar no iframe do Turnstile primeiro
+    for selector in [
+        "iframe[src*='challenges.cloudflare.com']",
+        "div.cf-turnstile",
+        "[data-sitekey]",
+        "iframe[src*='turnstile']",
+    ]:
+        try:
+            res = tools.browser_click(selector=selector, tab_id=tab_id)
+            if res.get("ok"):
+                logger.info(f"Clique no Turnstile efetuado com seletor: {selector}")
+                return True
+        except Exception:
+            continue
+    return False
+
+
+async def _wait_for_turnstile_token(
+    tab_id: int, max_wait_seconds: int = 45
+) -> Optional[str]:
+    """Aguarda o token cf-turnstile-response aparecer na página.
+
+    Após o clique no widget, o Cloudflare preenche um input hidden
+    ``<input name="cf-turnstile-response" value="TOKEN">`` e, no Akirabox,
+    habilita o botão de download. Polls o snapshot e os links da página.
+    Quando o botão de download fica habilitado, clica nele para obter o
+    link direto /download/.
+    """
+    deadline = asyncio.get_event_loop().time() + max_wait_seconds
+    turnstile_resolved = False
+    while asyncio.get_event_loop().time() < deadline:
+        await asyncio.sleep(2.0)
+
+        # 1) Verifica se o link direto de download já apareceu.
+        for link in _page_links(tab_id):
+            href = (link.get("href") or "").strip()
+            if not href or href.startswith("#"):
+                continue
+            if re.search(r"akirabox\.(?:com|to)/download/", href):
+                return href
+
+        # 2) Verifica o texto da página por link direto de download.
+        text = _page_text(tab_id)
+        match = re.search(
+            r"https?://(?:download\.)?akirabox\.(?:com|to)/download/[^\s\"'<>]+",
+            text,
+        )
+        if match:
+            return match.group(0)
+
+        # 3) Turnstile resolvido: "Tick the box above first" sumiu.
+        #    Agora clica no botão de download para liberar o link /download/.
+        if not turnstile_resolved and "Tick the box above first" not in text:
+            turnstile_resolved = True
+            logger.info("Turnstile resolvido; clicando no botão de download.")
+            # Tenta clicar no botão de download
+            for selector in [
+                "button:has-text('Download')",
+                "a:has-text('Download')",
+                "button[class*='download']",
+                "a[class*='download']",
+            ]:
+                try:
+                    res = tools.browser_click(selector=selector, tab_id=tab_id)
+                    if res.get("ok"):
+                        logger.info(f"Clique no download efetuado: {selector}")
+                        break
+                except Exception:
+                    continue
+            await asyncio.sleep(3.0)
+            continue
+
+        # 4) Após clicar no download, o link /download/ deve aparecer.
+        if turnstile_resolved:
+            for link in _page_links(tab_id):
+                href = (link.get("href") or "").strip()
+                if not href or href.startswith("#"):
+                    continue
+                if re.search(r"akirabox\.(?:com|to)/download/", href):
+                    return href
+            text = _page_text(tab_id)
+            match = re.search(
+                r"https?://(?:download\.)?akirabox\.(?:com|to)/download/[^\s\"'<>]+",
+                text,
+            )
+            if match:
+                return match.group(0)
+
+    return None
+
+
+def _extract_akirabox_cookies(tab_id: int) -> dict:
+    """Extrai todos os cookies de sessão do navegador para o domínio akirabox.
+
+    Após resolver o Turnstile, o navegador tem cookies de sessão (incluindo
+    cookies de desafio Cloudflare e sessão do Akirabox) que são necessários
+    para baixar o link direto com aria2c/curl.
+    """
+    cookies: dict = {}
+    try:
+        # Obtém todos os cookies do navegador (sem filtro de domínio)
+        res = tools.browser_cookies(op="get")
+    except Exception as exc:
+        logger.debug(f"Não foi possível obter cookies: {exc}")
+        return cookies
+
+    if not res.get("ok", True):
+        logger.debug(f"browser_cookies falhou: {res}")
+        return cookies
+
+    for cookie in res.get("cookies", []) or []:
+        if not isinstance(cookie, dict):
+            continue
+        domain = (cookie.get("domain") or "").lower()
+        name = cookie.get("name") or ""
+        value = cookie.get("value") or ""
+        if not name or not value:
+            continue
+        # Aceita cookies de qualquer domínio relacionado ao akirabox/cloudflare
+        # ou sem domínio específico (cookies de sessão da página atual)
+        if "akirabox" in domain or "cloudflare" in domain or not domain:
+            cookies[name] = value
+
+    return cookies
+
+
 async def _fetch_html(url: str, timeout: float = 30.0) -> str:
     """Busca o HTML de uma página usando requisição HTTP direta (httpx)."""
     async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=timeout) as client:
