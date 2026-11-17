@@ -1,148 +1,171 @@
-# 🎮 PS4 Games Downloader & Installer Bot (com Kitsune)
+# PS4 Games Downloader
 
-Automação completa para solicitar jogos de PS4 via Telegram (ou CLI), buscar no catálogo dlpsgame.com, selecionar a melhor versão (priorizando idioma PT-BR e servidor Akirabox), resolver links de download pelo navegador (via Kitsune MCP), baixar para o HDD com `aria2c`, extrair arquivos compactados e instalar remotamente no PS4 com o `DirectPackageInstaller`.
+Bot de Telegram (e CLI) que automatiza o caminho completo de um jogo de PS4: **busca no catálogo → escolha da melhor versão por LLM → resolução dos links → download → extração → instalação remota no console**.
 
----
+Você manda o nome do jogo (ex.: `Bloodborne`) e o resto acontece sozinho, com progresso e fila de downloads no próprio chat.
 
-## 🛠️ Como Funciona o Fluxo
+> **Aviso:** o projeto automatiza ferramentas de download e instalação; o conteúdo baixado e o uso dele são de responsabilidade de quem o executa. Use apenas com jogos que você tem direito de usar e respeitando a lei do seu país.
 
-1. **Pedido**: Você envia o nome do jogo no Telegram (ex: `Bloodborne`).
-2. **Busca no Catálogo**: O bot pesquisa no dlpsgame.com e obtém os dados do jogo.
-3. **Análise com LLM (Totalmente Desacoplada)**: A IA analisa as opções e seleciona automaticamente a versão ideal:
-   * 1º Prioridade: Voz/Dublagem em Português.
-   * 2º Prioridade: Legendas em Português (USA > EUR).
-   * Servidor: Preferência absoluta para **Akirabox**.
-   * Identifica links de Jogo Base, Update oficial e DLCs, além da senha dos arquivos.
-4. **Resolução de Link com Kitsune (com fallback)**: O bot tenta primeiro pelo navegador via Kitsune MCP. Se o Kitsune não estiver disponível (ex.: navegador não aberto), cai automaticamente no método sem navegador (HTTP direto + Chrome via patchright para o Turnstile do Akirabox). Controlado por `USE_KITSUNE` no `.env`.
-5. **Download em Alta Velocidade**: O `aria2c` baixa os pacotes diretamente para a pasta configurada no `.env` (padrão: `/mnt/HDD/Downloads/PS4`, economizando o espaço do sistema).
-   * Ordem de tentativas: `aria2c` com 8 conexões (cabeçalhos de navegador, retomada pelo arquivo `.aria2`) → se falhar sem progresso, uma sonda com `curl` separa link expirado de recusa ao aria2c → `aria2c` de novo na URL final dos redirects → `curl` (1 conexão, com retomada) como último recurso.
-   * Akirabox: o gateway (`akirabox.com/download/...`) redireciona para uma URL assinada do CDN (`download.akirabox.com`). Se o próprio aria2c segue esse redirect, o CDN responde 403; a URL obtida pelo `curl` funciona. Por isso o `curl` resolve o redirect antes e o aria2c (8 conexões) começa direto no CDN.
-   * O status HTTP real de cada falha do aria2c aparece no log (`código 22 (HTTP 403)`). Um novo link do Akirabox só é resolvido quando o servidor recusa o link também para o `curl`.
-   * Testes: `python3 -m unittest discover -s tests` (requer `aria2c` e `curl`).
-   * Diagnóstico de recusas (403/429): `python3 scripts/diagnostico_akirabox.py "<URL da página>" --browser-ua "<navigator.userAgent do Zen>"` mostra o que o servidor responde a cada combinação de ferramenta, User-Agent e cookies, sem baixar o arquivo. Os logs mascaram tokens e cookies.
-6. **Descompactação Inteligente**: Sevier em `.rar` (inclusive multi-partes) ou `.zip`, o bot extrai com a senha correta e remove os arquivos compactados para liberar disco.
-7. **Instalação no PS4**: O bot checa se o console está ligado e dispara a instalação sequencialmente (Base ➔ Update ➔ DLCs) através do `DirectPackageInstaller.Desktop`. Se o PS4 estiver desligado, ele notifica no Telegram e aguarda você ligá-lo com um botão interativo!
+## Sumário
 
----
+- [Como funciona](#como-funciona)
+- [Requisitos](#requisitos)
+- [Instalação](#instalação)
+- [Configuração](#configuração)
+- [Uso](#uso)
+- [Provedores de LLM](#provedores-de-llm)
+- [Estratégia de download](#estratégia-de-download)
+- [Logs](#logs)
+- [Testes e diagnóstico](#testes-e-diagnóstico)
+- [Estrutura do projeto](#estrutura-do-projeto)
+- [Solução de problemas](#solução-de-problemas)
+- [Licença](#licença)
 
-## 📝 Logs de Execução
+## Como funciona
 
-Cada solicitação (via Telegram ou CLI) gera um arquivo de log próprio em `logs/`:
+```mermaid
+flowchart LR
+    A[Pedido<br/>Telegram / CLI] --> B[Busca no catálogo]
+    B --> C[LLM escolhe versão,<br/>update e DLCs]
+    C --> D[Resolve links<br/>Akirabox / 1fichier / encurtados]
+    D --> E[Download<br/>aria2c / curl / 1fichier-dl]
+    E --> F[Extração<br/>unrar / 7z]
+    F --> G[Instalação no PS4<br/>DirectPackageInstaller]
 ```
-logs/Bloodborne-21-11-2026-19-37-12.log
-```
 
-O log reúme, em ordem cronológica:
+1. **Busca**: pesquisa o jogo no catálogo (`catalog.py`), com variações da consulta e resultados ordenados por relevância.
+2. **Curadoria por LLM**: `candidates.py` formata as postagens candidatas em blocos por versão e `llm_parser.py` pede ao modelo a escolha, nesta ordem de prioridade:
+   1. dublagem em português;
+   2. legenda em português (versão USA antes da EUR);
+   3. servidor **Akirabox**.
 
-* Contexto do ambiente (console, firmware, LLM, rede, espaço livre no HDD);
-* Busca no catálogo e páginas candidatas carregadas;
-* Postagens candidatas formatadas (blocos por versão, com links por tipo e Akirabox primeiro), tamanho do prompt enviado à LLM (o texto das instruções não é gravado) e a resposta bruta recebida;
-* Versão, update e DLCs escolhidos, com as justificativas da IA;
-* URLs originais e links diretos resolvidos via Kitsune/Zen Browser;
-* Comandos executados (`aria2c`, `unrar`/`7z`, DirectPackageInstaller);
-* Tempo de download, extração e envio dos PKGs;
-* Stacktrace completo em caso de erro;
-* Resultado final e tempo total da solicitação.
+   O modelo também devolve o update mais adequado ao seu console/firmware, as DLCs e a senha dos arquivos.
+3. **Resolução de links** (`resolver.py`): converte as páginas em URLs diretas, sem extensão de navegador.
+   - Akirabox: HTTP direto; quando a página só libera o link depois do Cloudflare Turnstile, abre um Chrome real via [patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python) (`turnstile_solver.py`). Pastas (`/folder`) são expandidas em um link por arquivo.
+   - Links encurtados de agregadores: resolvidos por HTTP (`fastforward.py`).
+   - 1fichier: usa o engine do [1fichier-dl-cli](https://github.com/Mathesu-veLi/1fichier-dl) (opcional).
+4. **Download** (`downloader.py`, `item_downloader.py`): veja [Estratégia de download](#estratégia-de-download).
+5. **Extração** (`extractor.py`): descompacta `.rar` (inclusive multi-partes), `.zip` e `.7z` com a senha informada pela LLM e apaga os compactados para liberar disco.
+6. **Instalação** (`ps4_installer.py`): confere se o PS4 está online e envia Base → Update → DLCs ao `DirectPackageInstaller.Desktop`. Se o console estiver desligado, o bot avisa no Telegram e espera você ligá-lo por um botão.
 
-O diretório e o nível dos logs podem ser alterados no `.env`:
+Pacotes `.pkg` já baixados por completo na pasta do jogo são pulados; downloads interrompidos (arquivos `.aria2` / `.unfinished`) são retomados.
+
+## Requisitos
+
+**Sistema (Linux):**
+
+| Programa | Para quê |
+| :--- | :--- |
+| `aria2c`, `curl` | download dos pacotes |
+| `unrar`, `7z` | extração |
+| Python 3.10+ | execução (`venv` recomendado) |
+| Google Chrome (ou Edge/Chromium) | Turnstile do Akirabox |
+| `Xvfb` *(opcional)* | esconder a janela do Chrome durante o Turnstile |
+| [DirectPackageInstaller](https://github.com/marcussacana/DirectPackageInstaller) | instalação remota no PS4 |
+| [1fichier-dl-cli](https://github.com/Mathesu-veLi/1fichier-dl) *(opcional)* | links do 1fichier |
+
+**Contas e console:**
+
+- Token de um bot do Telegram (via [@BotFather](https://t.me/BotFather));
+- chave de API de um [provedor de LLM](#provedores-de-llm) (ou Ollama local);
+- PS4 com *homebrew enabler* e o DirectPackageInstaller acessível na rede local.
+
+## Instalação
 
 ```bash
-LOGS_DIR=logs
-LOG_LEVEL=INFO
-```
+git clone <url-do-repositorio> ps4-games-downloader
+cd ps4-games-downloader
 
----
-
-## 🤖 Provedores de LLM Suportados (Totalmente Configurável)
-
-Você pode trocar de provedor apenas alterando as variáveis no `.env`:
-
-| Provedor | Custo / Plano | Configuração no `.env` |
-| :--- | :--- | :--- |
-| **Google Gemini** (Padrão) | Gratuito no AI Studio | `LLM_PROVIDER=gemini`<br>`LLM_API_KEY=sua_chave`<br>`LLM_MODEL=gemini-3.8-flash` |
-| **Kilo AI Gateway** | Créditos ou modelos `:free` | `LLM_PROVIDER=kilo`<br>`KILO_API_KEY=sua_chave`<br>`LLM_MODEL=particle-ai/particle-1:free` |
-| **Groq Cloud** | Gratuito e Ultra Rápido | `LLM_PROVIDER=groq`<br>`LLM_API_KEY=sua_chave`<br>`LLM_MODEL=llama-3.3-70b-versatile` |
-| **OpenRouter** | Gratuito (modelos `:free`) | `LLM_PROVIDER=openrouter`<br>`LLM_API_KEY=sua_chave`<br>`LLM_MODEL=meta-llama/llama-3.3-70b-instruct:free` |
-| **Ollama** | 100% Local / Offline | `LLM_PROVIDER=ollama`<br>`LLM_MODEL=qwen2.5:latest` |
-| **DeepSeek** | Pago / Baixíssimo Custo | `LLM_PROVIDER=deepseek`<br>`LLM_API_KEY=sua_chave`<br>`LLM_MODEL=deepseek-chat` |
-| **Custom / vLLM** | Personalizado | `LLM_PROVIDER=custom`<br>`LLM_BASE_URL=http://localhost:8000/v1` |
-
-É possível configurar uma cadeia de fallback entre modelos do mesmo provedor:
-
-```bash
-LLM_MODEL=particle-ai/particle-1:free
-LLM_FALLBACK_MODELS=reflection/beam-free,kilo-auto/free
-```
-
----
-
-## 🚀 Instalação e Uso
-
-### 1. Pré-requisitos
-
-Instale no sistema antes de usar:
-
-* `aria2c`, `curl`, `unrar`, `7z` (disponíveis no gerenciador de pacotes da sua distro)
-* **Navegador** em execução com a extensão **Kitsune** (funciona com Zen Browser, Floorp ou qualquer Firefox-based). Necessário apenas quando `USE_KITSUNE=true` (padrão). Quando `USE_KITSUNE=false`, o bot usa o método sem navegador: Google Chrome + `patchright` (e `Xvfb` no Linux para esconder a janela).
-* `DirectPackageInstaller.Desktop` instalado na máquina
-* (Opcional) Clone do [1fichier-dl-cli](https://github.com/Mathesu-veLi/1fichier-dl.git) para baixar links 1fichier sem depender do navegador.
-* Uma chave de API de um provedor LLM (Gemini, Kilo, Groq, OpenRouter, Ollama, DeepSeek ou outro compatível com OpenAI).
-
-### 1.1 Ambiente Python
-```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+
+cp .env.example .env
 ```
 
-### 2. Caminho do DirectPackageInstaller
-O bot precisa saber onde está o executável `DirectPackageInstaller.Desktop`. Você pode configurar no `.env` a variável `DIRECT_PACKAGE_INSTALLER_PATH`.
+Para o 1fichier (opcional):
 
-* **Instalação normal**: Caminho padrão costuma ser `~/Documentos/DirectPackageInstaller/DirectPackageInstaller.Desktop`
-* **Flatpak**: Se instalado via Flatpak, o caminho costuma ser algo como `/var/lib/flatpak/app/com.directpackageinstaller.Desktop/...` ou use `flatpak run com.directpackageinstaller.Desktop` como caminho
+```bash
+git clone https://github.com/Mathesu-veLi/1fichier-dl.git ~/Projects/1fichier-dl-cli
+```
 
-Para encontrar o seu, rode:
+## Configuração
+
+A configuração é dividida em dois lugares:
+
+- **`.env`** — apenas segredos (nunca versionado);
+- **`config.py`** — todo o resto (rede, caminhos, LLM, aria2c, Turnstile, logs).
+
+### `.env`
+
+| Variável | Descrição |
+| :--- | :--- |
+| `TELEGRAM_BOT_TOKEN` | token do bot |
+| `TELEGRAM_ALLOWED_USERS` | IDs autorizados, separados por vírgula. **Vazio = qualquer pessoa pode usar o bot**; preencha sempre |
+| `LLM_API_KEY` | chave do provedor de LLM |
+| `FICHIER_DL_PASSWORD` | senha de arquivos protegidos do 1fichier (opcional) |
+| `USE_KITSUNE` | legado; mantenha `false` (o fluxo atual não precisa de extensão de navegador) |
+
+### `config.py`
+
+| Grupo | Principais opções |
+| :--- | :--- |
+| Console | `PS4_MODEL`, `PS4_IP`, `PS4_PORT`, `PS4_FIRMWARE`, `PS4_HEN_VERSION` |
+| Rede | `PC_IP` (detectado automaticamente; defina `_PC_IP_FIXO` para fixar), `DPI_PORT` |
+| Armazenamento | `DOWNLOAD_DIR`, `DIRECT_PACKAGE_INSTALLER_PATH` |
+| Download | `ARIA2C_MAX_CONNECTIONS`, `ARIA2C_SPLIT`, `FICHIER_DL_*` |
+| LLM | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_FALLBACK_MODELS` |
+| Turnstile | `TURNSOLVE_BROWSER_TYPE`, `TURNSOLVE_HEADLESS`, `TURNSOLVE_VIRTUAL_DISPLAY`, `TURNSOLVE_PROFILE_DIR`, `TURNSOLVE_TIMEOUT` |
+| Logs | `LOGS_DIR`, `LOG_LEVEL` |
+
+Ajuste ao menos `PS4_IP`, `PS4_MODEL`, `PS4_FIRMWARE`, `DOWNLOAD_DIR` e `DIRECT_PACKAGE_INSTALLER_PATH` para o seu ambiente. Para achar o instalador:
+
 ```bash
 find / -name "DirectPackageInstaller.Desktop" 2>/dev/null
 ```
 
-### 3. Configurar o `.env`
+Ao iniciar, o programa valida os binários do sistema e os caminhos configurados e lista o que estiver faltando.
+
+## Uso
+
+### Bot do Telegram
+
 ```bash
-cp .env.example .env
-nano .env
+./start_bot.sh     # inicia em segundo plano (PID em bot.pid, saída em bot.log)
+./stop_bot.sh      # para o bot e os downloads em andamento deste projeto
 ```
-Preencha pelo menos `TELEGRAM_BOT_TOKEN`, `LLM_API_KEY` (ou a chave do provedor escolhido), `PS4_IP`, `PC_IP`, `DIRECT_PACKAGE_INSTALLER_PATH` e revise `DOWNLOAD_DIR` conforme o seu ambiente.
 
-### 4. Como Executar
+Ou em primeiro plano:
 
-#### Modo Bot do Telegram:
 ```bash
-cd /home/veli/Projects/ps4-games-downloader
 .venv/bin/python main.py --bot
 ```
 
-#### Modo Terminal / CLI (para testes rápidos):
+| Comando | Ação |
+| :--- | :--- |
+| *(texto livre)* | nome do jogo a baixar e instalar |
+| `/status` | conexão com o PS4 e espaço livre no destino |
+| `/start`, `/help` | instruções |
+
+O cancelamento por botão interrompe a fila inteira e impede a instalação no PS4.
+
+### CLI
+
 ```bash
-cd /home/veli/Projects/ps4-games-downloader
 .venv/bin/python main.py "Bloodborne"
 ```
 
----
-
-## ⚙️ Rodando como Serviço em Segundo Plano (Opcional)
-
-Se quiser que o bot inicie automaticamente com o computador, crie um serviço de usuário do systemd:
+### Serviço systemd (opcional)
 
 ```ini
 # ~/.config/systemd/user/ps4-downloader.service
 [Unit]
-Description=PS4 Game Downloader Telegram Bot
-After=network.target
+Description=PS4 Games Downloader (bot do Telegram)
+After=network-online.target
 
 [Service]
-Type=simple
-WorkingDirectory=/home/seu_usuario/Projects/ps4-games-downloader
-ExecStart=/home/seu_usuario/Projects/ps4-games-downloader/.venv/bin/python /home/seu_usuario/Projects/ps4-games-downloader/main.py --bot
+WorkingDirectory=%h/Projects/ps4-games-downloader
+ExecStart=%h/Projects/ps4-games-downloader/.venv/bin/python main.py --bot
 Restart=always
 RestartSec=10
 
@@ -150,57 +173,106 @@ RestartSec=10
 WantedBy=default.target
 ```
 
-Ajuste `WorkingDirectory` e `ExecStart` para o seu próprio diretório. Depois ative com:
-
 ```bash
 systemctl --user daemon-reload
-systemctl --user enable --now ps4-downloader.service
+systemctl --user enable --now ps4-downloader
 ```
 
----
+## Provedores de LLM
 
-## ⚠️ Modo de operação (Kitsune vs sem navegador)
+Defina `LLM_PROVIDER` em `config.py` (e a chave em `LLM_API_KEY`, no `.env`):
 
-Por padrão (`USE_KITSUNE=true`), o bot usa o **Kitsune MCP** (navegador Zen/Firefox aberto com a extensão Kitsune) para resolver links do Akirabox e do catálogo. Se o Kitsune não estiver disponível (ex.: navegador não aberto ou extensão desconectada), o bot faz **fallback automático** para o método sem navegador:
+| `LLM_PROVIDER` | Observação |
+| :--- | :--- |
+| `gemini` | Google AI Studio (camada gratuita) |
+| `kilo` | Kilo AI Gateway (autentica com cabeçalho `X-API-Key`); padrão do projeto |
+| `groq` | Groq Cloud |
+| `openrouter` | OpenRouter (modelos `:free`) |
+| `ollama` | 100% local, sem chave |
+| `deepseek` | DeepSeek |
+| *(outro)* | qualquer API compatível com OpenAI via `LLM_BASE_URL` |
 
-* **Busca no catálogo e páginas de jogo**: requisição HTTP direta via `httpx`.
-* **Akirabox (Turnstile)**: HTTP direto; se o link `/download/` só aparecer após o Turnstile, abre o **Chrome via patchright** para passar a verificação e ler o link.
-* **1fichier**: engine do `1fichier-dl-cli` (sem navegador).
+`LLM_FALLBACK_MODELS` define uma cadeia de modelos alternativos do mesmo provedor, usada quando o principal falha.
 
-Para forçar o método sem navegador, defina `USE_KITSUNE=false` no `.env`. Nesse caso é necessário ter o Google Chrome instalado (`patchright install chrome`) e, no Linux, o `Xvfb` para o Chrome rodar escondido.
+## Estratégia de download
 
-Links do servidor **1fichier** podem ser baixados sem navegador, usando o engine do [1fichier-dl-cli](https://github.com/Mathesu-veLi/1fichier-dl.git) — ative com `FICHIER_DL_USE_ENGINE=true` no `.env` e clone o repositório em `~/Projects/1fichier-dl-cli`.
+Pacotes de PS4 costumam passar de 40 GB, então o foco é velocidade e retomada:
 
----
+1. **`aria2c` com 8 conexões**, cabeçalhos de navegador e retomada pelo arquivo `.aria2`.
+2. Se falhar sem progresso, uma sonda com **`curl`** separa *link expirado* de *recusa ao aria2c*.
+3. Nova tentativa do `aria2c` direto na URL final dos redirects.
+4. **`curl`** (1 conexão, com retomada) como último recurso.
 
-## 🧭 Primeiro uso (checklist rápido)
+Detalhes que importam:
 
-1. Clone o repositório e entre na pasta:
-   ```bash
-   git clone https://github.com/seu-usuario/ps4-games-downloader.git
-   cd ps4-games-downloader
-   ```
-2. Crie o ambiente Python e instale as dependências:
-   ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate
-   pip install -r requirements.txt
-   ```
-3. Instale as dependências de sistema (`aria2c`, `curl`, `unrar`, `7z`).
-4. Configure o arquivo de ambiente:
-   ```bash
-   cp .env.example .env
-   nano .env
-   ```
-   Preencha `TELEGRAM_BOT_TOKEN`, `LLM_API_KEY`, `PS4_IP`, `PC_IP`, `DIRECT_PACKAGE_INSTALLER_PATH` e revise `DOWNLOAD_DIR`.
-5. Abra o navegador (Zen/Floorp) com a extensão **Kitsune** instalada e funcionando.
-6. Teste no modo CLI antes de subir o bot:
-   ```bash
-   .venv/bin/python main.py "Bloodborne"
-   ```
-7. Se tudo funcionar, inicie o bot do Telegram:
-   ```bash
-   .venv/bin/python main.py --bot
-   ```
+- **Akirabox**: o gateway (`akirabox.com/download/...`) redireciona para uma URL assinada no CDN. Se o próprio aria2c segue esse redirect, o CDN responde 403; por isso o `curl` resolve o redirect antes e o aria2c começa direto no CDN.
+- O status HTTP real de cada falha aparece no log (`código 22 (HTTP 403)`). Um link novo só é pedido quando o servidor recusa o link também para o `curl`.
+- Tokens e cookies são mascarados nos logs.
+- **HD mecânico / NTFS via FUSE**: a velocidade de escrita costuma ser o gargalo, não a rede. O projeto usa `--file-allocation=falloc` e `--disk-cache=256M`; se a velocidade ficar muito abaixo da do disco, compare baixando para um diretório em outro sistema de arquivos (ex.: `/tmp`).
 
-Cada solicitação gera um log detalhado em `logs/`, útil para depurar qualquer falha.
+## Logs
+
+Cada pedido gera um arquivo em `logs/`:
+
+```
+logs/Bloodborne-21-11-2026-19-37-12.log
+```
+
+Em ordem cronológica, ele registra: contexto do ambiente (console, firmware, LLM, rede, espaço livre), busca e páginas candidatas, postagens formatadas enviadas à LLM (só o tamanho do prompt é gravado) e a resposta bruta, versão/update/DLCs escolhidos com justificativas, URLs resolvidas, comandos executados, tempos de cada etapa, stacktrace em caso de erro e o resultado final.
+
+## Testes e diagnóstico
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+A suíte (68 testes) usa dublês para rede, navegador e 1fichier-dl. Os testes que dependem de `aria2c` e `curl` são ignorados quando eles não estão instalados.
+
+Para entender recusas (403/429) sem baixar o arquivo:
+
+```bash
+python3 scripts/diagnostico_akirabox.py "<URL da página do Akirabox>" \
+    --browser-ua "<navigator.userAgent do seu navegador>"
+
+python3 scripts/diagnostico_akirabox.py --direct-url "<link direto>" [--cookie nome=valor]
+```
+
+O script mostra a resposta do servidor para cada combinação de ferramenta, User-Agent e cookies.
+
+## Estrutura do projeto
+
+```
+main.py                  ponto de entrada (CLI e --bot)
+bot.py                   bot do Telegram: fila, progresso, cancelamento
+catalog.py               busca no catálogo
+candidates.py            formatação das postagens candidatas
+llm_parser.py            provedores de LLM e escolha da versão
+resolver.py              resolução de links (Akirabox, 1fichier, encurtados)
+turnstile_solver.py      Turnstile via Chrome real (patchright)
+fastforward.py           resolução HTTP de links encurtados
+downloader.py            aria2c / curl, sondas e retomada
+fichier_downloader.py    engine do 1fichier-dl-cli
+item_downloader.py       download de itens compartilhado entre bot e CLI
+extractor.py             unrar / 7z
+ps4_installer.py         DirectPackageInstaller e checagem do PS4
+logger_utils.py          logs por solicitação, com máscara de segredos
+telegram_utils.py        escape de Markdown e edição tolerante a falhas
+config.py                configuração do ambiente
+scripts/                 ferramentas de diagnóstico
+tests/                   testes automatizados
+start_bot.sh stop_bot.sh controle do bot em segundo plano
+```
+
+## Solução de problemas
+
+| Sintoma | O que verificar |
+| :--- | :--- |
+| `Ambiente não está preparado` ao iniciar | instale o binário citado ou corrija o caminho em `config.py` |
+| HTTP 403 no download | rode `scripts/diagnostico_akirabox.py`; link expirado e bloqueio de IP têm sinais diferentes no log |
+| Turnstile não passa | confirme o Chrome instalado e, no Linux, o `Xvfb`; teste com `TURNSOLVE_HEADLESS = False` |
+| Velocidade muito abaixo da esperada | compare com um download em `/tmp` para isolar o disco de destino |
+| PS4 não recebe o pacote | `/status` no bot; confira `PS4_IP`, `PS4_PORT` e o DirectPackageInstaller |
+
+## Licença
+
+Distribuído sob a licença descrita em [LICENSE](LICENSE).
