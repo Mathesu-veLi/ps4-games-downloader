@@ -138,8 +138,6 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         import httpx
 
         self._strip_auth = strip_auth
-        self._auth_header_name = auth_header_name
-        self._auth_header_value = auth_header_value
         self._base_url = base_url or None
 
         if strip_auth:

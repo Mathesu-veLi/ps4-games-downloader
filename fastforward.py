@@ -412,28 +412,3 @@ def _decode_ysmm(ysmm: str) -> Optional[str]:
         return r if _is_good_link(r, "") else None
     except Exception:
         return None
-
-
-def resolve_shortlinks_in_html(html: str, current_url: str, max_iterations: int = 5) -> str:
-    """Tenta resolver encurtadores iterativamente.
-
-    Alguns encurtadores encadeiam multiplos redirecionamentos. Esta funcao
-    tenta resolver ate max_iterations vezes.
-
-    Args:
-        html: O HTML da pagina.
-        current_url: A URL atual.
-        max_iterations: Numero maximo de iteracoes.
-
-    Returns:
-        A URL final resolvida, ou a URL original se nao conseguiu resolver.
-    """
-    url = current_url
-    for _ in range(max_iterations):
-        resolved = resolve_shortlink(html, url)
-        if resolved and resolved != url:
-            url = resolved
-            # Para o proximo iterate, precisariamos do HTML da nova URL
-            # Mas como so temos o HTML atual, paramos aqui
-            break
-    return url

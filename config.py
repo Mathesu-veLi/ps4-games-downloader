@@ -110,7 +110,6 @@ USE_KITSUNE = os.getenv("USE_KITSUNE", "true").lower() == "true"
 # ===========================================================================
 # TURNSTILE (Akirabox via patchright + Chrome real) — usado no caminho sem Kitsune
 # ===========================================================================
-TURNSOLVE_ENABLED = True
 TURNSOLVE_HEADLESS = False
 TURNSOLVE_VIRTUAL_DISPLAY = True
 TURNSOLVE_BROWSER_TYPE = "chrome"  # chrome, msedge ou chromium
