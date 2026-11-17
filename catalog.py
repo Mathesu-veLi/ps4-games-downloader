@@ -47,7 +47,7 @@ async def _fetch_html(url: str, selector: str = "body", wait_seconds: float = 1.
         try:
             return await _fetch_html_via_kitsune(url, selector=selector, wait_seconds=wait_seconds)
         except Exception as exc:
-            logger.warning(f"Kitsune indisponível para {url} ({e if (e := exc) else exc}). Usando fallback HTTP direto.")
+            logger.warning(f"Kitsune indisponível para {url} ({exc}). Usando fallback HTTP direto.")
     return await _fetch_html_direct(url)
 
 
