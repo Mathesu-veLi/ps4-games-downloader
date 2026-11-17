@@ -166,7 +166,7 @@ class GameLogger:
             f"• Rede: PS4 em {config.PS4_IP}:{config.PS4_PORT} | PC Host em {config.PC_IP}",
             f"• Provedor LLM: {config.LLM_PROVIDER} (Modelo: {config.LLM_MODEL})",
             f"• Pasta de Destino: {config.DOWNLOAD_DIR} ({disk_info})",
-            f"• Site Catálogo: https://dlpsgame.com",
+            "• Site Catálogo: https://dlpsgame.com",
             f"• Diretório de Logs: {LOGS_DIR}",
             "=" * 70,
             "",

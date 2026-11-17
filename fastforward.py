@@ -11,7 +11,7 @@ import base64
 import logging
 import re
 from typing import Optional
-from urllib.parse import urljoin, urlparse, unquote, urlsplit, parse_qs
+from urllib.parse import urljoin, urlparse, unquote, parse_qs
 
 logger = logging.getLogger(__name__)
 
@@ -384,7 +384,6 @@ def _decode_ysmm(ysmm: str) -> Optional[str]:
     """Decodifica o parametro ysmm do adf.ly."""
     try:
         a = ""
-        m = ""
         x = ""
         for i in range(len(ysmm)):
             if i % 2 == 0:

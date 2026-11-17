@@ -256,7 +256,6 @@ async def _resolve_akirabox_folder_direct(
     """Expande pasta Akirabox usando HTTP direto (sem navegador)."""
     logger.info(f"Expandindo pasta Akirabox via HTTP direto: {normalized_url}")
 
-    last_error: Optional[Exception] = None
     for attempt in range(max_retries + 1):
         try:
             html, _cookies = await _get_page(normalized_url)
@@ -280,13 +279,12 @@ async def _resolve_akirabox_folder_direct(
                     f"{normalized_url}"
                 )
 
-            last_error = RuntimeError(
+            logger.warning(
                 f"Nenhum link de arquivo encontrado na tentativa {attempt + 1}"
             )
         except ResolverHumanCheckError:
             raise
         except Exception as exc:
-            last_error = exc
             logger.warning(f"Falha ao expandir pasta Akirabox (tentativa {attempt + 1}): {exc}")
             if attempt < max_retries:
                 await asyncio.sleep(2.0)

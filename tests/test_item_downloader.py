@@ -1,7 +1,6 @@
 """Fluxo de download de um item: engine, resolução de link e links expirados (com fakes)."""
 import asyncio
 import sys
-import types
 import unittest
 from pathlib import Path
 
