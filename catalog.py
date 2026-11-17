@@ -166,7 +166,8 @@ def _query_variations(query: str) -> list[str]:
 
 async def search_games(query: str, limit: int = 5) -> list[dict]:
     """
-    Pesquisa jogos no site SEMPRE usando o Zen Browser via Kitsune MCP.
+    Pesquisa jogos no site. Usa o Kitsune (Zen Browser) primeiro, quando
+    habilitado, e cai em HTTP direto se o navegador não estiver disponível.
     Filtra posts relevantes pelo termo digitado. Tenta variações do nome
     quando a busca original não retorna resultados compatíveis.
     """
