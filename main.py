@@ -30,20 +30,25 @@ def _validate_environment() -> list[str]:
     if not dpi.exists():
         problems.append(
             f"  • DirectPackageInstaller não encontrado em: {dpi}\n"
-            f"    (Configure DIRECT_PACKAGE_INSTALLER_PATH no .env)"
-        )
-
-    if not config.FICHIER_DL_CLI_DIR.is_dir():
-        problems.append(
-            f"  • Clone do 1fichier-dl-cli não encontrado em: {config.FICHIER_DL_CLI_DIR}\n"
-            f"    (Necessário apenas para baixar links 1fichier sem navegador)\n"
-            f"    git clone https://github.com/Mathesu-veLi/1fichier-dl.git {config.FICHIER_DL_CLI_DIR}"
+            f"    (Configure DIRECT_PACKAGE_INSTALLER_PATH no config.py)"
         )
 
     if not config.TELEGRAM_BOT_TOKEN or config.TELEGRAM_BOT_TOKEN == "seu_token_telegram_aqui":
         problems.append("  • TELEGRAM_BOT_TOKEN não configurado no .env")
 
     return problems
+
+
+def _environment_warnings() -> list[str]:
+    """Avisos sobre itens opcionais ausentes (não impedem o início)."""
+    warnings: list[str] = []
+    if not config.FICHIER_DL_CLI_DIR.is_dir():
+        warnings.append(
+            f"  • Clone do 1fichier-dl-cli não encontrado em: {config.FICHIER_DL_CLI_DIR}\n"
+            f"    (Opcional: só os downloads via 1fichier ficam indisponíveis)\n"
+            f"    git clone https://github.com/Mathesu-veLi/1fichier-dl.git {config.FICHIER_DL_CLI_DIR}"
+        )
+    return warnings
 
 
 async def run_cli(query: str):
@@ -204,6 +209,13 @@ def main():
             print(p)
         print()
         sys.exit(1)
+
+    warnings = _environment_warnings()
+    if warnings:
+        print("\n⚠️  Itens opcionais ausentes:\n")
+        for w in warnings:
+            print(w)
+        print()
 
     logging.basicConfig(
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
