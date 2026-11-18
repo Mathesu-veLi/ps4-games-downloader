@@ -95,7 +95,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "🔍 Eu pesquisarei no catálogo do seu site\n"
         "🧠 Selecionarei a melhor versão com voz/legenda em português e servidor Akirabox\n"
         "🔗 Resolverei o link direto via HTTP\n"
-        "⬇️ Baixarei em alta velocidade para o `/mnt/HDD`\n"
+        f"⬇️ Baixarei em alta velocidade para `{config.DOWNLOAD_DIR}`\n"
         "📦 Extrairei e removerei os arquivos compactados\n"
         "🚀 E instalarei diretamente no seu PS4 via DirectPackageInstaller!\n\n"
         "Comandos disponíveis:\n"
