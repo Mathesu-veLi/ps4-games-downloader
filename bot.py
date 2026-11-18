@@ -682,6 +682,12 @@ def main():
         print(f"Edite o arquivo {config.BASE_DIR / '.env'} com suas credenciais.")
         return
 
+    if not config.TELEGRAM_ALLOWED_USERS:
+        logger.warning(
+            "TELEGRAM_ALLOWED_USERS está vazio: qualquer pessoa que encontrar o bot "
+            "poderá baixar e instalar jogos. Preencha os IDs autorizados no .env."
+        )
+
     app = ApplicationBuilder().token(config.TELEGRAM_BOT_TOKEN).build()
 
     app.add_handler(CommandHandler("start", start_command))
