@@ -24,7 +24,10 @@ async def extract_and_cleanup(file_path: Path, password: Optional[str] = None) -
 
     extract_dir = file_path.parent
     pwd = password or ""
-    logger.info(f"Iniciando descompactação de {file_path.name} com senha: {pwd}")
+    logger.info(
+        f"Iniciando descompactação de {file_path.name} "
+        f"({'com senha' if pwd else 'sem senha'})"
+    )
 
     # Se for RAR (incluindo multi-parte part01.rar / part1.rar)
     is_rar = any(ext in file_path.name.lower() for ext in [".rar", ".r00", ".r01"])
