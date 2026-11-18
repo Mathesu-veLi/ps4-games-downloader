@@ -1,4 +1,5 @@
 import asyncio
+import re
 import shutil
 import logging
 from pathlib import Path
@@ -56,6 +57,29 @@ def is_user_authorized(user_id: int) -> bool:
     if not config.TELEGRAM_ALLOWED_USERS:
         return True
     return user_id in config.TELEGRAM_ALLOWED_USERS
+
+
+def item_already_downloaded(item_name: str, pkg_names: list[str]) -> bool:
+    """Verifica se já existe um .pkg baixado para este item.
+
+    `pkg_names` são os nomes (em minúsculas) dos .pkg completos da pasta.
+    """
+    item_lower = item_name.lower()
+    # Para "Jogo Base": qualquer .pkg que não contenha "update" ou "dlc"
+    if item_lower == "jogo base":
+        return any("update" not in n and "dlc" not in n for n in pkg_names)
+    # Para updates: .pkg que contenha "update"
+    if "update" in item_lower:
+        return any("update" in n for n in pkg_names)
+    # Para DLCs ("DLC 1", "DLC 2"...): o DLC N só conta como baixado quando já
+    # existem pelo menos N .pkg de DLC. Antes, um único .pkg de DLC fazia todos
+    # os DLCs da fila serem pulados.
+    if "dlc" in item_lower:
+        dlc_pkgs = [n for n in pkg_names if "dlc" in n]
+        match = re.search(r"(\d+)\s*$", item_lower)
+        needed = int(match.group(1)) if match else 1
+        return len(dlc_pkgs) >= needed
+    return False
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -258,26 +282,7 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         ]
 
         def _already_downloaded(item_name: str) -> bool:
-            """Verifica se já existe um .pkg baixado para este item.
-
-            Retorna False se houver sinais de download interrompido (.aria2 ou .unfinished)
-            para forçar o re-download do item.
-            """
-            item_lower = item_name.lower()
-            for pkg_name in existing_pkg_names:
-                # Para "Jogo Base": qualquer .pkg que não contenha "update" ou "dlc"
-                if item_lower == "jogo base":
-                    if "update" not in pkg_name and "dlc" not in pkg_name:
-                        return True
-                # Para updates: .pkg que contenha "update"
-                elif "update" in item_lower:
-                    if "update" in pkg_name:
-                        return True
-                # Para DLCs: .pkg que contenha "dlc"
-                elif "dlc" in item_lower:
-                    if "dlc" in pkg_name:
-                        return True
-            return False
+            return item_already_downloaded(item_name, existing_pkg_names)
 
         # Prepara a lista de itens para baixar: (nome, url)
         download_queue = []
