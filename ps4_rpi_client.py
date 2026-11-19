@@ -252,6 +252,8 @@ async def install_pkg_via_rpi(
         poll_interval,
     )
     deadline = asyncio.get_event_loop().time() + total_timeout
+    last_logged_percent: Optional[int] = None
+    milestone_percents = {0, 25, 50, 75, 100}
     while True:
         try:
             progress = await get_task_progress(ps4_ip, task_id, port=port)
@@ -276,14 +278,24 @@ async def install_pkg_via_rpi(
         eta = progress.get("rest_sec", 0)
         error = progress.get("error")
 
-        logger.info(
-            "Install progress task #%s: %s%% (%s/%s bytes, ETA %ss)",
-            task_id,
-            percent,
-            transferred,
-            total,
-            eta,
+        # Log apenas nos marcos (0, 25, 50, 75, 100) ou quando houver salto
+        # de mais de 25 pontos percentuais desde o último log, para não poluir.
+        should_log = (
+            last_logged_percent is None
+            or percent >= 100
+            or percent in milestone_percents
+            or (percent // 25) > (last_logged_percent // 25)
         )
+        if should_log:
+            logger.info(
+                "Install progress task #%s: %s%% (%s/%s bytes, ETA %ss)",
+                task_id,
+                percent,
+                transferred,
+                total,
+                eta,
+            )
+            last_logged_percent = percent
 
         # Notifica o chamador sobre o progresso (ex.: atualizar mensagem do Telegram).
         if progress_callback is not None:
@@ -295,7 +307,12 @@ async def install_pkg_via_rpi(
                 logger.warning("Error in install progress callback: %s", e)
 
         if error:
-            logger.error("Installation task #%s reported error: %s", task_id, error)
+            logger.error(
+                "Installation task #%s stopped at %s%%: %s",
+                task_id,
+                percent,
+                error,
+            )
             return False
 
         if percent >= 100:
