@@ -9,6 +9,7 @@ import config
 import extractor
 import item_downloader
 import llm_parser
+import ps4_http_server
 import ps4_installer
 import resolver
 from logger_utils import GameLogger
@@ -195,13 +196,34 @@ async def run_cli(query: str):
             glog.finish(status="WAITING_FOR_PS4", summary=parsed.title)
             return
 
-        print("🚀 Starting installation on PS4 via DirectPackageInstaller...")
+        print("🚀 Starting installation on PS4 via Remote PKG Installer...")
         # Ordena pacotes: jogo base -> update -> DLCs (ordem recomendada para instalação).
         all_pkgs = ps4_installer.sort_pkgs_for_installation(all_pkgs)
         for idx, pkg in enumerate(all_pkgs, start=1):
             size_mb = pkg.stat().st_size / (2**20) if pkg.exists() else 0
             glog.log(f"Sending {idx}/{len(all_pkgs)}: {pkg.name} ({size_mb:.1f} MB)", section="ps4")
             print(f"   Sending {pkg.name}...")
+
+            # Monta a URL HTTP do .pkg (inicia o servidor local se necessário) para
+            # poder consultar o PS4 se o pacote já está instalado.
+            try:
+                pkg_url = ps4_http_server.build_pkg_url(pkg, port=config.RPI_HTTP_PORT)
+            except FileNotFoundError as exc:
+                glog.log(f".pkg not found: {exc}", section="ps4")
+                print(f"\n❌ {exc}\n   Delete the file and download again.")
+                return
+
+            # Verifica se o PKG já está instalado no PS4 antes de enviar.
+            already = await ps4_installer.is_pkg_installed_on_ps4(pkg, pkg_url)
+            if already is True:
+                glog.log(f"PKG already installed on PS4, skipping: {pkg.name}", section="ps4")
+                print(f"   ⏭️  {pkg.name} já está instalado no PS4, pulando.")
+                ps4_http_server.stop_http_server()
+                continue
+            elif already is None:
+                glog.log(f"Could not check PS4 install status for {pkg.name}; proceeding anyway.", section="ps4", level="WARNING")
+                print(f"   ⚠️  Não foi possível consultar o PS4; tentando instalar {pkg.name} mesmo assim.")
+
             try:
                 success = await ps4_installer.send_pkg_to_ps4(pkg)
             except PkgVerificationError as exc:

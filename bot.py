@@ -20,6 +20,7 @@ import config
 import extractor
 import item_downloader
 import llm_parser
+import ps4_http_server
 import ps4_installer
 import ps4_rpi_client
 import resolver
@@ -833,6 +834,38 @@ async def run_ps4_installation(
             pkg_idx = idx
             pkg_name = pkg.name
             pkg_path_atual = str(pkg)
+
+            # Monta a URL HTTP do .pkg (inicia o servidor local se necessário) para
+            # poder consultar o PS4 se o pacote já está instalado.
+            try:
+                pkg_url = ps4_http_server.build_pkg_url(pkg, port=config.RPI_HTTP_PORT)
+            except FileNotFoundError as exc:
+                if glog:
+                    glog.log(f".pkg not found: {exc}", section="ps4")
+                await safe_edit(
+                    install_msg,
+                    f"❌ **The file was not found and was not sent to PS4:**\n`{md_escape(str(exc))}`\n\n"
+                    "Delete the file from the game folder and request download again.",
+                    parse_mode="Markdown"
+                )
+                return
+
+            # Verifica se o PKG já está instalado no PS4 antes de enviar.
+            already = await ps4_installer.is_pkg_installed_on_ps4(pkg, pkg_url)
+            if already is True:
+                if glog:
+                    glog.log(f"PKG already installed on PS4, skipping: {pkg.name}", section="ps4")
+                await safe_edit(
+                    install_msg,
+                    f"⏭️ **{pkg.name}** já está instalado no PS4, pulando.",
+                    parse_mode="Markdown"
+                )
+                ps4_http_server.stop_http_server()
+                await asyncio.sleep(1)
+                continue
+            elif already is None:
+                if glog:
+                    glog.log(f"Could not check PS4 install status for {pkg.name}; proceeding anyway.", section="ps4", level="WARNING")
 
             await safe_edit(
                 install_msg,

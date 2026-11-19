@@ -123,6 +123,40 @@ async def _api_post(
         return None
 
 
+async def is_pkg_installed(
+    ps4_ip: str,
+    pkg_url: str,
+    port: int = 12801,
+    timeout: float = REQUEST_TIMEOUT,
+) -> bool | None:
+    """
+    Verifica se um .pkg já está instalado no PS4.
+
+    Endpoint: POST <ps4_ip>:<port>/api/is_exists  com body {"url": "<pkg_url>"}
+
+    Retorna:
+      - True  se o pacote já está instalado no PS4.
+      - False se não está instalado.
+      - None  em caso de erro de comunicação com o PS4.
+    """
+    payload = {"url": pkg_url}
+    logger.info("Checking if PKG is already installed on PS4: %s", pkg_url)
+    data = await _api_post(ps4_ip, ENDPOINT_IS_EXISTS, payload, port=port, timeout=timeout)
+    if data is None:
+        return None
+    status = data.get("status")
+    exists = data.get("exists")
+    if status == "success":
+        logger.info(
+            "PKG install check on PS4: exists=%s (data=%s)",
+            exists,
+            data,
+        )
+        return bool(exists)
+    logger.warning("RPI is_exists request returned unexpected status: %s", status)
+    return None
+
+
 async def send_install_url(
     ps4_ip: str,
     pkg_urls: list[str],

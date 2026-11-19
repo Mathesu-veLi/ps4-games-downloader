@@ -131,6 +131,35 @@ async def stop_dpi_headless():
         _xvfb_proc = None
 
 
+async def is_pkg_installed_on_ps4(
+    pkg_path: Path,
+    pkg_url: str,
+) -> bool | None:
+    """
+    Verifica se um .pkg já está instalado no PS4 via Remote PKG Installer.
+
+    Usa o endpoint /api/is_exists do RPI. Retorna:
+      - True  se o pacote já está instalado.
+      - False se não está instalado.
+      - None  se não foi possível consultar o PS4 (erro de rede/PS4 offline).
+    """
+    if not config.PS4_RPI_ENABLED:
+        logger.debug("RPI disabled; skipping installed-check on PS4.")
+        return None
+
+    ps4_ip = config.PS4_IP
+    if not ps4_ip:
+        logger.error("PS4_IP is not configured in .env.")
+        return None
+
+    rpi_port = config.PS4_RPI_PORT
+    return await ps4_rpi_client.is_pkg_installed(
+        ps4_ip=ps4_ip,
+        pkg_url=pkg_url,
+        port=rpi_port,
+    )
+
+
 async def send_pkg_to_ps4_via_rpi(
     pkg_path: Path,
     progress_callback: Optional[
