@@ -727,48 +727,66 @@ async def run_ps4_installation(
         glog.section(f"Sending PKGs to PS4: {game_title}")
         glog.log_json("Files to be sent", [str(p) for p in pkgs], section="ps4")
 
-    for idx, pkg in enumerate(pkgs, start=1):
+    # Start DirectPackageInstaller headless once to keep port 8080 open.
+    # Quando o Remote PKG Installer está habilitado, o DPI não é necessário:
+    # o PS4 baixa o .pkg sozinho via HTTP servido pelo PC.
+    if config.PS4_RPI_ENABLED:
+        glog and glog.log("Remote PKG Installer enabled; skipping DirectPackageInstaller.", section="ps4")
+        dpi_started = True
+    else:
+        dpi_started = await ps4_installer.start_dpi_headless()
+        if dpi_started:
+            glog and glog.log("DirectPackageInstaller started headless on port 8080.", section="ps4")
+        else:
+            glog and glog.log("Could not start DPI headless; port 8080 may not be open.", section="ps4")
+
+    try:
+        for idx, pkg in enumerate(pkgs, start=1):
+            if glog:
+                size_mb = pkg.stat().st_size / (2**20) if pkg.exists() else 0
+                glog.log(f"Sending {idx}/{len(pkgs)}: {pkg.name} ({size_mb:.1f} MB)", section="ps4")
+
+            await safe_edit(
+                status_msg,
+                f"🚀 **Sending to PS4 ({idx}/{len(pkgs)}):**\n`{pkg.name}`\n\nWait...",
+                parse_mode="Markdown"
+            )
+            try:
+                success = await ps4_installer.send_pkg_to_ps4(pkg)
+            except PkgVerificationError as exc:
+                if glog:
+                    glog.log(f"PKG verification failed: {exc}", section="ps4")
+                await safe_edit(
+                    status_msg,
+                    f"❌ **The file did not pass verification and was not sent to PS4:**\n`{md_escape(str(exc))}`\n\n"
+                    "Delete the file from the game folder and request download again.",
+                    parse_mode="Markdown"
+                )
+                return
+            if glog:
+                glog.log(f"Send result for {pkg.name}: {'success' if success else 'warning/error'}", section="ps4")
+            if not success:
+                await safe_edit(
+                    status_msg,
+                    f"⚠️ DirectPackageInstaller returned a warning when sending `{pkg.name}`. Check the PS4 screen.",
+                    parse_mode="Markdown"
+                )
+                await asyncio.sleep(2)
+
         if glog:
-            size_mb = pkg.stat().st_size / (2**20) if pkg.exists() else 0
-            glog.log(f"Sending {idx}/{len(pkgs)}: {pkg.name} ({size_mb:.1f} MB)", section="ps4")
+            glog.log(f"All {len(pkgs)} PKGs were transmitted to the PS4.", section="ps4")
 
         await safe_edit(
             status_msg,
-            f"🚀 **Sending to PS4 ({idx}/{len(pkgs)}):**\n`{pkg.name}`\n\nWait...",
+            "🎉 **Installation triggered successfully!**\n\n"
+            f"The game **{game_title}** ({len(pkgs)} files) was transmitted to PS4.\n"
+            "Track installation completion on the console download screen.",
             parse_mode="Markdown"
         )
-        try:
-            success = await ps4_installer.send_pkg_to_ps4(pkg)
-        except PkgVerificationError as exc:
-            if glog:
-                glog.log(f"PKG verification failed: {exc}", section="ps4")
-            await safe_edit(
-                status_msg,
-                f"❌ **The file did not pass verification and was not sent to PS4:**\n`{md_escape(str(exc))}`\n\n"
-                "Delete the file from the game folder and request download again.",
-                parse_mode="Markdown"
-            )
-            return
+    finally:
+        await ps4_installer.stop_dpi_headless()
         if glog:
-            glog.log(f"Send result for {pkg.name}: {'success' if success else 'warning/error'}", section="ps4")
-        if not success:
-            await safe_edit(
-                status_msg,
-                f"⚠️ DirectPackageInstaller returned a warning when sending `{pkg.name}`. Check the PS4 screen.",
-                parse_mode="Markdown"
-            )
-            await asyncio.sleep(2)
-
-    if glog:
-        glog.log(f"All {len(pkgs)} PKGs were transmitted to the PS4.", section="ps4")
-
-    await safe_edit(
-        status_msg,
-        "🎉 **Installation triggered successfully!**\n\n"
-        f"The game **{game_title}** ({len(pkgs)} files) was transmitted to PS4.\n"
-        "Track installation completion on the console download screen.",
-        parse_mode="Markdown"
-    )
+            glog.log("DirectPackageInstaller headless stopped.", section="ps4")
 
 
 async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):

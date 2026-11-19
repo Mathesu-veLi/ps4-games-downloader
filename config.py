@@ -86,6 +86,26 @@ PC_IP = os.getenv("PC_IP", "").strip() or _detect_pc_ip()
 DPI_PORT = 8080
 
 # ===========================================================================
+# REMOTE PKG INSTALLER (RPI) — app homebrew rodando no PS4 (porta 12801)
+# ===========================================================================
+# Quando True, instala os .pkgs via Remote PKG Installer (HTTP do PS4 para o PC)
+# em vez do DirectPackageInstaller.Desktop (bin loader server do GoldHEN).
+# Isso evita o problema do bin loader server fechar após uma conexão.
+PS4_RPI_ENABLED = os.getenv("PS4_RPI_ENABLED", "true").lower() == "true"
+
+# Porta do Remote PKG Installer no PS4 (padrão 12801).
+PS4_RPI_PORT = int(os.getenv("PS4_RPI_PORT", "12801"))
+
+# Porta do servidor HTTP local no PC que serve os .pkgs para o PS4 baixar.
+RPI_HTTP_PORT = int(os.getenv("RPI_HTTP_PORT", "8081"))
+
+# Se True, chama /api/exit no PS4 após cada instalação para fechar o app limpo.
+RPI_CALL_EXIT_ON_FINISH = os.getenv("RPI_CALL_EXIT_ON_FINISH", "false").lower() == "true"
+
+# Se True, aguarda a conclusão da instalação via polling de progresso.
+RPI_WAIT_FOR_COMPLETION = os.getenv("RPI_WAIT_FOR_COMPLETION", "true").lower() == "true"
+
+# ===========================================================================
 # VERSION PREFERENCES — language and region used by LLM in selection
 # ===========================================================================
 class Region(str, Enum):

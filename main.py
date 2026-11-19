@@ -28,10 +28,11 @@ def _validate_environment() -> list[str]:
             problems.append(f"  • '{binary}' not found in PATH (install it on the system).")
 
     dpi = config.DIRECT_PACKAGE_INSTALLER_PATH
-    if dpi is None or not dpi.exists():
+    # O DirectPackageInstaller só é obrigatório quando o RPI está desabilitado.
+    if not config.PS4_RPI_ENABLED and (dpi is None or not dpi.exists()):
         problems.append(
             f"  • DirectPackageInstaller not found at: {dpi or '(not configured)'}\n"
-            f"    (Configure DIRECT_PACKAGE_INSTALLER_PATH in .env)"
+            f"    (Configure DIRECT_PACKAGE_INSTALLER_PATH in .env, or set PS4_RPI_ENABLED=true)"
         )
 
     if not config.PS4_IP:

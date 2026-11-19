@@ -41,6 +41,8 @@ py-modules = [
     "main",
     "pkg_verify",
     "ps4_installer",
+    "ps4_http_server",
+    "ps4_rpi_client",
     "resolver",
     "telegram_utils",
     "turnstile_solver",
