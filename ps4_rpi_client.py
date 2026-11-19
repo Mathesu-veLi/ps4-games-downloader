@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import Any, Callable, Optional
 
 import httpx
 
@@ -215,6 +215,9 @@ async def install_pkg_via_rpi(
     poll_interval: float = PROGRESS_POLL_INTERVAL,
     total_timeout: float = INSTALL_TOTAL_TIMEOUT,
     call_exit_on_finish: bool = False,
+    progress_callback: Optional[
+        Callable[[int, int, int, int, int], asyncio.Future | None]
+    ] = None,
 ) -> bool:
     """Fluxo completo de instalação via Remote PKG Installer.
 
@@ -222,6 +225,10 @@ async def install_pkg_via_rpi(
     2. Envia a(s) URL(ens) do .pkg para iniciar a instalação.
     3. (Opcional) Polls /api/get_task_progress até 100% ou timeout.
     4. (Opcional) Chama /api/exit para fechar o app no PS4.
+
+    O ``progress_callback``, quando fornecido, é chamado a cada poll com
+    ``(task_id, percent, transferred_bytes, total_bytes, eta_seconds)``,
+    permitindo que o chamador (ex.: bot do Telegram) atualize a UI.
 
     Retorna True se a instalação foi aceita (e completou, quando wait_for_completion=True).
     """
@@ -277,6 +284,15 @@ async def install_pkg_via_rpi(
             total,
             eta,
         )
+
+        # Notifica o chamador sobre o progresso (ex.: atualizar mensagem do Telegram).
+        if progress_callback is not None:
+            try:
+                cb_res = progress_callback(task_id, percent, transferred, total, eta)
+                if asyncio.iscoroutine(cb_res):
+                    await cb_res
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Error in install progress callback: %s", e)
 
         if error:
             logger.error("Installation task #%s reported error: %s", task_id, error)

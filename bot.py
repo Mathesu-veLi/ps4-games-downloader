@@ -740,11 +740,63 @@ async def run_ps4_installation(
         else:
             glog and glog.log("Could not start DPI headless; port 8080 may not be open.", section="ps4")
 
+async def run_ps4_installation(
+    status_msg,
+    pkgs: list[Path],
+    game_title: str,
+    glog: GameLogger | None = None,
+):
+    """Sends all PKGs in order to the PS4."""
+    if glog:
+        glog.section(f"Sending PKGs to PS4: {game_title}")
+        glog.log_json("Files to be sent", [str(p) for p in pkgs], section="ps4")
+
+    # Start DirectPackageInstaller headless once to keep port 8080 open.
+    # Quando o Remote PKG Installer está habilitado, o DPI não é necessário:
+    # o PS4 baixa o .pkg sozinho via HTTP servido pelo PC.
+    if config.PS4_RPI_ENABLED:
+        glog and glog.log("Remote PKG Installer enabled; skipping DirectPackageInstaller.", section="ps4")
+        dpi_started = True
+    else:
+        dpi_started = await ps4_installer.start_dpi_headless()
+        if dpi_started:
+            glog and glog.log("DirectPackageInstaller started headless on port 8080.", section="ps4")
+        else:
+            glog and glog.log("Could not start DPI headless; port 8080 may not be open.", section="ps4")
+
+    # Callback de progresso de instalação (só usado pelo caminho RPI).
+    # Atualiza a mensagem do Telegram com a porcentagem, bytes transferidos e ETA.
+    async def on_install_progress(task_id: int, percent: int, transferred: int, total: int, eta: int) -> None:
+        from downloader import format_size, format_eta
+
+        bar_len = 20
+        filled = int(bar_len * percent / 100)
+        bar = "█" * filled + "░" * (bar_len - filled)
+        trans_s = format_size(transferred) if transferred else "0 B"
+        total_s = format_size(total) if total else "0 B"
+        eta_s = format_eta(eta) if eta else "--"
+        text = (
+            f"🚀 **Installing on PS4 ({pkg_idx}/{len(pkgs)}):**\n"
+            f"`{pkg_name}`\n\n"
+            f"[{bar}] {percent}%\n"
+            f"📦 {trans_s} / {total_s}\n"
+            f"⏱️ ETA: {eta_s}\n"
+            f"🆔 Task: #{task_id}"
+        )
+        try:
+            await safe_edit(status_msg, text, parse_mode="Markdown")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Could not edit install progress message: {e}")
+
     try:
         for idx, pkg in enumerate(pkgs, start=1):
             if glog:
                 size_mb = pkg.stat().st_size / (2**20) if pkg.exists() else 0
                 glog.log(f"Sending {idx}/{len(pkgs)}: {pkg.name} ({size_mb:.1f} MB)", section="ps4")
+
+            # Captura idx e nome do pkg no closure do callback.
+            pkg_idx = idx
+            pkg_name = pkg.name
 
             await safe_edit(
                 status_msg,
@@ -752,7 +804,10 @@ async def run_ps4_installation(
                 parse_mode="Markdown"
             )
             try:
-                success = await ps4_installer.send_pkg_to_ps4(pkg)
+                success = await ps4_installer.send_pkg_to_ps4(
+                    pkg,
+                    progress_callback=on_install_progress if config.PS4_RPI_ENABLED else None,
+                )
             except PkgVerificationError as exc:
                 if glog:
                     glog.log(f"PKG verification failed: {exc}", section="ps4")
@@ -768,7 +823,7 @@ async def run_ps4_installation(
             if not success:
                 await safe_edit(
                     status_msg,
-                    f"⚠️ DirectPackageInstaller returned a warning when sending `{pkg.name}`. Check the PS4 screen.",
+                    f"⚠️ Installer returned a warning when sending `{pkg.name}`. Check the PS4 screen.",
                     parse_mode="Markdown"
                 )
                 await asyncio.sleep(2)

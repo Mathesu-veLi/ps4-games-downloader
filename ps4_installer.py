@@ -4,7 +4,7 @@ import os
 import socket
 import subprocess
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import config
 import pkg_verify
@@ -131,13 +131,22 @@ async def stop_dpi_headless():
         _xvfb_proc = None
 
 
-async def send_pkg_to_ps4_via_rpi(pkg_path: Path) -> bool:
+async def send_pkg_to_ps4_via_rpi(
+    pkg_path: Path,
+    progress_callback: Optional[
+        Callable[[int, int, int, int, int], asyncio.Future | None]
+    ] = None,
+) -> bool:
     """
     Instala um .pkg no PS4 via Remote PKG Installer (RPI).
 
     O RPI roda no PS4 (porta 12801) e baixa o .pkg sozinho a partir de uma URL
     HTTP. Este PC hospeda o arquivo via servidor HTTP local (``ps4_http_server``)
     e envia a URL para o PS4 via cliente RPI (``ps4_rpi_client``).
+
+    O ``progress_callback``, quando fornecido, é chamado a cada poll de progresso
+    com ``(task_id, percent, transferred_bytes, total_bytes, eta_seconds)``,
+    permitindo que o chamador (ex.: bot do Telegram) atualize a UI.
 
     Fluxo:
       1. Verifica a integridade do .pkg (pkg_verify).
@@ -148,6 +157,7 @@ async def send_pkg_to_ps4_via_rpi(pkg_path: Path) -> bool:
       6. (Opcional) Polls /api/get_task_progress até completar.
       7. (Opcional) Chama /api/exit para fechar o app no PS4.
     """
+
     pkg_path = Path(pkg_path).resolve()
     if not pkg_path.exists():
         raise FileNotFoundError(f"PKG file not found: {pkg_path}")
@@ -176,6 +186,7 @@ async def send_pkg_to_ps4_via_rpi(pkg_path: Path) -> bool:
             port=rpi_port,
             wait_for_completion=config.RPI_WAIT_FOR_COMPLETION,
             call_exit_on_finish=config.RPI_CALL_EXIT_ON_FINISH,
+            progress_callback=progress_callback,
         )
         return success
     finally:
@@ -183,7 +194,13 @@ async def send_pkg_to_ps4_via_rpi(pkg_path: Path) -> bool:
         ps4_http_server.stop_http_server()
 
 
-async def send_pkg_to_ps4(pkg_path: Path, headless: bool = True) -> bool:
+async def send_pkg_to_ps4(
+    pkg_path: Path,
+    headless: bool = True,
+    progress_callback: Optional[
+        Callable[[int, int, int, int, int], asyncio.Future | None]
+    ] = None,
+) -> bool:
     """
     Instala um .pkg no PS4.
 
@@ -191,10 +208,16 @@ async def send_pkg_to_ps4(pkg_path: Path, headless: bool = True) -> bool:
     (HTTP do PS4 para o PC), evitando o bin loader server do GoldHEN que fecha
     após uma conexão. Caso contrário, usa o DirectPackageInstaller.Desktop como
     antes (fallback).
+
+    O ``progress_callback`` é usado apenas pelo caminho RPI e recebe
+    ``(task_id, percent, transferred_bytes, total_bytes, eta_seconds)`` a cada
+    poll de progresso.
     """
     if config.PS4_RPI_ENABLED:
         logger.info("Using Remote PKG Installer (RPI) for installation.")
-        return await send_pkg_to_ps4_via_rpi(pkg_path)
+        return await send_pkg_to_ps4_via_rpi(
+            pkg_path, progress_callback=progress_callback
+        )
 
     # Fluxo original via DirectPackageInstaller.Desktop.
     return await _send_pkg_to_ps4_dpi(pkg_path, headless=headless)
