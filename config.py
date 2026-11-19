@@ -123,7 +123,7 @@ FICHIER_DL_USE_ENGINE = True
 # com a extensão Kitsune) ou o método sem navegador (httpx + patchright para
 # Akirabox / fastforward para agregadores). Quando verdadeiro, o Kitsune é
 # tentado primeiro e, em caso de erro, cai no método sem navegador.
-USE_KITSUNE = os.getenv("USE_KITSUNE", "true").lower() == "true"
+USE_KITSUNE = True
 
 # ===========================================================================
 # TURNSTILE (Akirabox via patchright + Chrome real) — usado no caminho sem Kitsune
