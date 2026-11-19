@@ -9,7 +9,6 @@ import logging
 from pathlib import Path
 from typing import Callable, Optional
 
-import config
 import downloader
 import fichier_downloader
 import resolver
@@ -45,7 +44,7 @@ def is_permanent_error(message: str) -> bool:
 
 
 def wants_fichier_engine(url: str) -> bool:
-    return "1fichier" in url.lower() and config.FICHIER_DL_USE_ENGINE
+    return "1fichier" in url.lower()
 
 
 def _cancelled(cancel_event: Optional[asyncio.Event]) -> bool:
@@ -74,11 +73,8 @@ async def _download_with_engine(
                 output_dir=output_dir,
                 progress_callback=progress_callback,
                 cancel_event=cancel_event,
-                # A senha do .env tem prioridade; senão vale a que a LLM escolheu para a versão.
-                password=config.FICHIER_DL_PASSWORD or password or None,
-                proxy=config.FICHIER_DL_PROXY or None,
-                timeout=config.FICHIER_DL_TIMEOUT,
-                overwrite=config.FICHIER_DL_OVERWRITE,
+                # Cada arquivo tem a sua senha, descrita na página do jogo (escolhida pela LLM).
+                password=password or None,
             )
         except asyncio.CancelledError:
             if _cancelled(cancel_event):

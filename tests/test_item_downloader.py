@@ -6,7 +6,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import config  # noqa: E402
 import downloader  # noqa: E402
 import fichier_downloader  # noqa: E402
 import item_downloader  # noqa: E402
@@ -23,8 +22,6 @@ class ItemDownloaderTests(unittest.TestCase):
         self.patch(item_downloader, "RE_RESOLVE_DELAY", 0)
         self.patch(item_downloader, "RESOLVE_RETRY_DELAY", 0)
         self.patch(item_downloader, "ENGINE_RETRY_DELAY", 0)
-        self.patch(config, "FICHIER_DL_USE_ENGINE", True)
-        self.patch(config, "FICHIER_DL_PASSWORD", "")
         self.patch(resolver, "resolve_download_url", self.fake_resolve)
         self.patch(downloader, "download_file", self.fake_download)
         self.patch(fichier_downloader, "download_1fichier_file", self.fake_engine)
@@ -110,12 +107,6 @@ class ItemDownloaderTests(unittest.TestCase):
         self.assertEqual(self.engine_calls[0]["password"], "DLPSGAME.COM")
         self.assertEqual(self.resolve_calls, [])
 
-    def test_senha_do_env_tem_prioridade_sobre_a_da_versao(self):
-        self.patch(config, "FICHIER_DL_PASSWORD", "do-env")
-        self.engine_results = [Path("/tmp/x/f.pkg")]
-        self.run_item(FICHIER, password="DLPSGAME.COM")
-        self.assertEqual(self.engine_calls[0]["password"], "do-env")
-
     def test_engine_repete_falha_passageira_ate_o_limite(self):
         self.engine_results = [RuntimeError("falha qualquer")] * item_downloader.ENGINE_ATTEMPTS
         with self.assertRaises(item_downloader.ItemDownloadError):
@@ -136,13 +127,6 @@ class ItemDownloaderTests(unittest.TestCase):
         self.run_item("https://downloadgameps3.net/archives/1")
         self.assertEqual(self.engine_calls[0]["url"], FICHIER)
         self.assertEqual(self.download_calls, [])
-
-    def test_sem_engine_1fichier_usa_curl(self):
-        self.patch(config, "FICHIER_DL_USE_ENGINE", False)
-        self.resolve_results = [self.resolved(url=FICHIER, cookies={})]
-        self.download_results = [Path("/tmp/x/f.pkg")]
-        self.run_item(FICHIER)
-        self.assertTrue(self.download_calls[0]["use_curl"])
 
     def test_cancelamento_vira_erro_do_item(self):
         cancel = asyncio.Event()

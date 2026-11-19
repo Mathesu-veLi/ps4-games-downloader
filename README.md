@@ -105,7 +105,6 @@ A configuração é dividida em dois lugares:
 | `TELEGRAM_BOT_TOKEN` | token do bot |
 | `TELEGRAM_ALLOWED_USERS` | IDs autorizados, separados por vírgula. **Vazio = qualquer pessoa pode usar o bot**; preencha sempre |
 | `LLM_API_KEY` | chave do provedor de LLM |
-| `FICHIER_DL_PASSWORD` | senha de arquivos protegidos do 1fichier (opcional) |
 | `USE_KITSUNE` | `true` (padrão): tenta o Kitsune primeiro e cai no método sem navegador se ele falhar; `false`: vai direto ao método sem navegador |
 
 ### `config.py`

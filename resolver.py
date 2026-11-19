@@ -789,8 +789,8 @@ async def resolve_1fichier_link_engine(
     Para download completo (resolve + transferência em um passo), use
     ``fichier_downloader.download_1fichier_file`` diretamente.
     """
-    password = password or config.FICHIER_DL_PASSWORD or None
-    proxy = proxy or config.FICHIER_DL_PROXY or None
+    password = password or None
+    proxy = proxy or None
     return await fichier_downloader.resolve_1fichier_direct_link(
         url=url,
         timeout=timeout,
@@ -979,19 +979,18 @@ async def resolve_download_urls(
         return [result]
 
     if "1fichier" in url_lower:
-        if config.FICHIER_DL_USE_ENGINE:
-            try:
-                direct = await resolve_1fichier_link_engine(url)
-                return [ResolvedDownload(url=direct)]
-            except Exception as exc:
-                message = str(exc).lower()
-                # Senha não é algo que o fallback via navegador resolva; falha rápido.
-                if "senha" in message or "password" in message:
-                    raise RuntimeError(
-                        f"Arquivo 1fichier protegido por senha e a senha configurada "
-                        f"(FICHIER_DL_PASSWORD) está ausente/incorreta: {exc}"
-                    ) from exc
-                logger.warning(f"Engine 1fichier-dl falhou ({exc}), tentando Kitsune/sem navegador.")
+        try:
+            direct = await resolve_1fichier_link_engine(url)
+            return [ResolvedDownload(url=direct)]
+        except Exception as exc:
+            message = str(exc).lower()
+            # Senha não é algo que o fallback via navegador resolva; falha rápido.
+            if "senha" in message or "password" in message:
+                raise RuntimeError(
+                    f"Arquivo 1fichier protegido por senha e a senha informada na página "
+                    f"do jogo está ausente/incorreta: {exc}"
+                ) from exc
+            logger.warning(f"Engine 1fichier-dl falhou ({exc}), tentando Kitsune/sem navegador.")
         direct = await resolve_1fichier_link(url)
         return [ResolvedDownload(url=direct)]
 

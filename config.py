@@ -1,7 +1,7 @@
 """Configuração do PS4 Games Downloader.
 
 Edite os valores abaixo para o seu ambiente/console.
-Segredos (tokens, chaves de API e senhas) ficam no arquivo .env.
+Segredos (tokens e chaves de API) ficam no arquivo .env.
 """
 import os
 import socket
@@ -19,7 +19,6 @@ BASE_DIR = Path(__file__).resolve().parent
 # ===========================================================================
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
-FICHIER_DL_PASSWORD = os.getenv("FICHIER_DL_PASSWORD", "")
 
 # ===========================================================================
 # TELEGRAM
@@ -111,10 +110,6 @@ ARIA2C_MAX_CONNECTIONS = 8
 ARIA2C_SPLIT = 8
 
 FICHIER_DL_CLI_DIR = Path.home() / "Projects" / "1fichier-dl-cli"
-FICHIER_DL_PROXY = ""  # ex: socks5h://127.0.0.1:1080
-FICHIER_DL_TIMEOUT = 60
-FICHIER_DL_OVERWRITE = False
-FICHIER_DL_USE_ENGINE = True
 
 # ===========================================================================
 # KITSUNE / FALLBACK
