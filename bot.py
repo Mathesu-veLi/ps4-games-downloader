@@ -663,19 +663,9 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
             return
 
         failed_note = f"\n⚠️ Failed: {len(failed_items)} item(s)." if failed_items else ""
-        await notify(
-            context,
-            update.effective_chat.id,
-            f"✅ Download of *{md_escape(parsed.title)}* completed.{failed_note}",
-        )
 
         # 5. Installation on PS4
         glog.section("5. Installation on PS4")
-        await safe_edit(
-            status_msg,
-            f"{summary_text}\n\n✅ All files have been downloaded and extracted!\n🕹️ Checking connection with PS4...",
-            parse_mode="Markdown"
-        )
 
         ps4_online = ps4_installer.is_ps4_online()
         glog.log(f"PS4 online: {ps4_online}")
@@ -701,8 +691,26 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
             )
             return
 
-        # If PS4 is already on, start sending
-        await run_ps4_installation(status_msg, ordered_pkg_files, parsed.title, glog=glog)
+        # PS4 is online: notify download complete (msg 2 — generates notification)
+        # and remove the status message (msg 1) so the chat stays clean.
+        await notify(
+            context,
+            update.effective_chat.id,
+            f"✅ Download de *{md_escape(parsed.title)}* concluído.{failed_note}",
+        )
+        try:
+            await status_msg.delete()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Could not delete status_msg (msg 1): {exc}")
+
+        # Start installation with a fresh progress message (msg 3).
+        await run_ps4_installation(
+            context,
+            update.effective_chat.id,
+            ordered_pkg_files,
+            parsed.title,
+            glog=glog,
+        )
         finish_status = "INSTALLATION_TRIGGERED"
 
     except Exception as e:
@@ -717,12 +725,18 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
 
 
 async def run_ps4_installation(
-    status_msg,
+    context: ContextTypes.DEFAULT_TYPE,
+    chat_id: int,
     pkgs: list[Path],
     game_title: str,
     glog: GameLogger | None = None,
 ):
-    """Sends all PKGs in order to the PS4."""
+    """Sends all PKGs in order to the PS4.
+
+    Creates a fresh progress message (msg 3) for the installation flow and a
+    separate completion message (msg 4) when done. Msg 3 is deleted after msg 4
+    is sent so the chat stays clean.
+    """
     if glog:
         glog.section(f"Sending PKGs to PS4: {game_title}")
         glog.log_json("Files to be sent", [str(p) for p in pkgs], section="ps4")
@@ -740,32 +754,15 @@ async def run_ps4_installation(
         else:
             glog and glog.log("Could not start DPI headless; port 8080 may not be open.", section="ps4")
 
-async def run_ps4_installation(
-    status_msg,
-    pkgs: list[Path],
-    game_title: str,
-    glog: GameLogger | None = None,
-):
-    """Sends all PKGs in order to the PS4."""
-    if glog:
-        glog.section(f"Sending PKGs to PS4: {game_title}")
-        glog.log_json("Files to be sent", [str(p) for p in pkgs], section="ps4")
-
-    # Start DirectPackageInstaller headless once to keep port 8080 open.
-    # Quando o Remote PKG Installer está habilitado, o DPI não é necessário:
-    # o PS4 baixa o .pkg sozinho via HTTP servido pelo PC.
-    if config.PS4_RPI_ENABLED:
-        glog and glog.log("Remote PKG Installer enabled; skipping DirectPackageInstaller.", section="ps4")
-        dpi_started = True
-    else:
-        dpi_started = await ps4_installer.start_dpi_headless()
-        if dpi_started:
-            glog and glog.log("DirectPackageInstaller started headless on port 8080.", section="ps4")
-        else:
-            glog and glog.log("Could not start DPI headless; port 8080 may not be open.", section="ps4")
+    # Cria a mensagem de progresso da instalação (msg 3).
+    install_msg = await context.bot.send_message(
+        chat_id=chat_id,
+        text="🕹️ **Conectando com PS4...**\nAguardando resposta do console...",
+        parse_mode="Markdown",
+    )
 
     # Callback de progresso de instalação (só usado pelo caminho RPI).
-    # Atualiza a mensagem do Telegram com a porcentagem, bytes transferidos e ETA.
+    # Atualiza a mensagem de progresso (msg 3) com porcentagem, bytes e ETA.
     async def on_install_progress(task_id: int, percent: int, transferred: int, total: int, eta: int) -> None:
         from downloader import format_size, format_eta
 
@@ -776,7 +773,7 @@ async def run_ps4_installation(
         total_s = format_size(total) if total else "0 B"
         eta_s = format_eta(eta) if eta else "--"
         text = (
-            f"🚀 **Installing on PS4 ({pkg_idx}/{len(pkgs)}):**\n"
+            f"🚀 **Instalando no PS4 ({pkg_idx}/{len(pkgs)}):**\n"
             f"`{pkg_name}`\n\n"
             f"[{bar}] {percent}%\n"
             f"📦 {trans_s} / {total_s}\n"
@@ -784,7 +781,7 @@ async def run_ps4_installation(
             f"🆔 Task: #{task_id}"
         )
         try:
-            await safe_edit(status_msg, text, parse_mode="Markdown")
+            await safe_edit(install_msg, text, parse_mode="Markdown")
         except Exception as e:  # noqa: BLE001
             logger.warning(f"Could not edit install progress message: {e}")
 
@@ -799,8 +796,8 @@ async def run_ps4_installation(
             pkg_name = pkg.name
 
             await safe_edit(
-                status_msg,
-                f"🚀 **Sending to PS4 ({idx}/{len(pkgs)}):**\n`{pkg.name}`\n\nWait...",
+                install_msg,
+                f"🚀 **Enviando para PS4 ({idx}/{len(pkgs)}):**\n`{pkg.name}`\n\nAguarde...",
                 parse_mode="Markdown"
             )
             try:
@@ -812,7 +809,7 @@ async def run_ps4_installation(
                 if glog:
                     glog.log(f"PKG verification failed: {exc}", section="ps4")
                 await safe_edit(
-                    status_msg,
+                    install_msg,
                     f"❌ **The file did not pass verification and was not sent to PS4:**\n`{md_escape(str(exc))}`\n\n"
                     "Delete the file from the game folder and request download again.",
                     parse_mode="Markdown"
@@ -822,7 +819,7 @@ async def run_ps4_installation(
                 glog.log(f"Send result for {pkg.name}: {'success' if success else 'warning/error'}", section="ps4")
             if not success:
                 await safe_edit(
-                    status_msg,
+                    install_msg,
                     f"⚠️ Installer returned a warning when sending `{pkg.name}`. Check the PS4 screen.",
                     parse_mode="Markdown"
                 )
@@ -831,13 +828,22 @@ async def run_ps4_installation(
         if glog:
             glog.log(f"All {len(pkgs)} PKGs were transmitted to the PS4.", section="ps4")
 
-        await safe_edit(
-            status_msg,
-            "🎉 **Installation triggered successfully!**\n\n"
-            f"The game **{game_title}** ({len(pkgs)} files) was transmitted to PS4.\n"
-            "Track installation completion on the console download screen.",
-            parse_mode="Markdown"
+        # Mensagem de conclusão (msg 4).
+        complete_msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=(
+                "🎉 **Instalação concluída!**\n\n"
+                f"O jogo **{game_title}** ({len(pkgs)} arquivo(s)) foi instalado no PS4.\n"
+                "Acompanhe a conclusão na tela de downloads do console."
+            ),
+            parse_mode="Markdown",
         )
+
+        # Remove a mensagem de progresso (msg 3) após enviar a de conclusão (msg 4).
+        try:
+            await install_msg.delete()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Could not delete install_msg (msg 3): {exc}")
     finally:
         await ps4_installer.stop_dpi_headless()
         if glog:
@@ -911,7 +917,13 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
                 )
                 return
 
-            await run_ps4_installation(query.message, pkgs, game_title, glog=glog)
+            await run_ps4_installation(
+                context,
+                query.message.chat.id,
+                pkgs,
+                game_title,
+                glog=glog,
+            )
             pending_installations.pop(user_id, None)
             finish_status = "INSTALLATION_TRIGGERED"
         except Exception as e:
