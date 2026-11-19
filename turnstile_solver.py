@@ -321,13 +321,15 @@ class _PatchrightSolver:
             return None
 
 
-# Instância global configurada a partir do config.py
+# Instância global. Os parâmetros ficam fixos aqui de propósito: o Turnstile do
+# Akirabox só passa de forma confiável com um Chrome real e visível (aberto em
+# um display virtual no Linux), então não há o que ajustar por usuário.
 turnstile_solver = _PatchrightSolver(
-    headless=config.TURNSOLVE_HEADLESS,
-    virtual_display=config.TURNSOLVE_VIRTUAL_DISPLAY,
-    browser_type=config.TURNSOLVE_BROWSER_TYPE,
-    profile_dir=config.TURNSOLVE_PROFILE_DIR,
-    useragent=config.TURNSOLVE_USERAGENT or None,
-    timeout=config.TURNSOLVE_TIMEOUT,
-    max_attempts=config.TURNSOLVE_MAX_ATTEMPTS,
+    headless=False,
+    virtual_display=True,
+    browser_type="chrome",
+    profile_dir=config.BASE_DIR / ".browser-profile",
+    useragent=None,
+    timeout=60,
+    max_attempts=6,
 )

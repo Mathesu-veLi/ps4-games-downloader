@@ -121,17 +121,6 @@ FICHIER_DL_CLI_DIR = Path.home() / "Projects" / "1fichier-dl-cli"
 USE_KITSUNE = True
 
 # ===========================================================================
-# TURNSTILE (Akirabox via patchright + Chrome real) — usado no caminho sem Kitsune
-# ===========================================================================
-TURNSOLVE_HEADLESS = False
-TURNSOLVE_VIRTUAL_DISPLAY = True
-TURNSOLVE_BROWSER_TYPE = "chrome"  # chrome, msedge ou chromium
-TURNSOLVE_PROFILE_DIR = BASE_DIR / ".browser-profile"
-TURNSOLVE_USERAGENT = ""
-TURNSOLVE_TIMEOUT = 60
-TURNSOLVE_MAX_ATTEMPTS = 6
-
-# ===========================================================================
 # LOGS
 # ===========================================================================
 LOGS_DIR = BASE_DIR / "logs"
