@@ -93,7 +93,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "🎮 **PS4 Game Downloader & Installer Bot**\n\n"
         "Basta me enviar o nome de um jogo de PS4 que você deseja baixar (ex: `Bloodborne`).\n\n"
         "🔍 Eu pesquisarei no catálogo do seu site\n"
-        "🧠 Selecionarei a melhor versão com voz/legenda em português e servidor Akirabox\n"
+        f"🧠 Selecionarei a melhor versão com voz/legenda em {md_escape(config.PREFERRED_LANGUAGE)} e servidor Akirabox\n"
         "🔗 Resolverei o link direto via HTTP\n"
         f"⬇️ Baixarei em alta velocidade para `{config.DOWNLOAD_DIR}`\n"
         "📦 Extrairei e removerei os arquivos compactados\n"

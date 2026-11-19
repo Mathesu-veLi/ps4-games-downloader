@@ -165,6 +165,7 @@ class GameLogger:
             f"• Console Alvo: {config.PS4_MODEL.value} (FW {config.PS4_FIRMWARE} - {config.PS4_HEN_VERSION})",
             f"• Rede: PS4 em {config.PS4_IP}:{config.PS4_PORT} | PC Host em {config.PC_IP}",
             f"• Provedor LLM: {config.LLM_PROVIDER} (Modelo: {config.LLM_MODEL})",
+            f"• Preferência: idioma {config.PREFERRED_LANGUAGE} | regiões {' > '.join(r.value for r in config.PREFERRED_REGIONS)}",
             f"• Pasta de Destino: {config.DOWNLOAD_DIR} ({disk_info})",
             "• Site Catálogo: https://dlpsgame.com",
             f"• Diretório de Logs: {LOGS_DIR}",
