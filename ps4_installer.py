@@ -3,13 +3,7 @@ import socket
 import logging
 from pathlib import Path
 from typing import Optional
-from config import (
-    DIRECT_PACKAGE_INSTALLER_PATH,
-    PS4_IP,
-    PC_IP,
-    PS4_PORT,
-    DPI_PORT
-)
+import config
 
 logger = logging.getLogger(__name__)
 
@@ -18,8 +12,11 @@ def is_ps4_online(host: Optional[str] = None, port: Optional[int] = None, timeou
     """
     Verifica se o PS4 está ligado e acessível na rede local via socket TCP.
     """
-    target_host = host or PS4_IP
-    target_port = port or PS4_PORT
+    target_host = host or config.PS4_IP
+    target_port = port or config.PS4_PORT
+    if not target_host:
+        logger.warning("PS4_IP não está configurado no .env.")
+        return False
 
     logger.debug(f"Verificando PS4 em {target_host}:{target_port}...")
 
@@ -53,15 +50,18 @@ async def send_pkg_to_ps4(pkg_path: Path) -> bool:
     if not pkg_path.exists():
         raise FileNotFoundError(f"Arquivo PKG não encontrado: {pkg_path}")
 
-    if not DIRECT_PACKAGE_INSTALLER_PATH.exists():
-        raise FileNotFoundError(f"Executável do DirectPackageInstaller não encontrado em: {DIRECT_PACKAGE_INSTALLER_PATH}")
+    dpi_path = config.DIRECT_PACKAGE_INSTALLER_PATH
+    if dpi_path is None:
+        raise FileNotFoundError("DIRECT_PACKAGE_INSTALLER_PATH não está configurado no .env.")
+    if not dpi_path.exists():
+        raise FileNotFoundError(f"Executável do DirectPackageInstaller não encontrado em: {dpi_path}")
 
     cmd = [
-        str(DIRECT_PACKAGE_INSTALLER_PATH),
-        "-Server", PC_IP,
-        "-PS4", PS4_IP,
-        "-Port", str(PS4_PORT),
-        "-DPIPort", str(DPI_PORT),
+        str(dpi_path),
+        "-Server", config.PC_IP,
+        "-PS4", config.PS4_IP,
+        "-Port", str(config.PS4_PORT),
+        "-DPIPort", str(config.DPI_PORT),
         "-Proxy", str(pkg_path)
     ]
 

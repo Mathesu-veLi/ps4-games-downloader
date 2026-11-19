@@ -1,7 +1,8 @@
 """Configuração do PS4 Games Downloader.
 
-Edite os valores abaixo para o seu ambiente/console.
-Segredos (tokens e chaves de API) ficam no arquivo .env.
+Edite os valores abaixo para o seu console e preferências.
+Segredos (tokens e chaves de API) e dados específicos da sua máquina (IP do
+PS4, diretórios) ficam no arquivo .env — veja .env.example.
 """
 import os
 import socket
@@ -13,6 +14,13 @@ from dotenv import load_dotenv
 load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parent
+
+
+def _env_path(name: str, default: "Path | None" = None) -> "Path | None":
+    """Lê um caminho do .env (aceita ~); devolve `default` se estiver vazio."""
+    raw = os.getenv(name, "").strip().strip('"').strip("'")
+    return Path(raw).expanduser() if raw else default
+
 
 # ===========================================================================
 # SEGREDOS — lidos do .env (NÃO coloque valores aqui)
@@ -52,13 +60,12 @@ class PS4Model(str, Enum):
 
 
 PS4_MODEL = PS4Model.SLIM
-PS4_IP = "192.168.100.8"
 PS4_PORT = 9090
 PS4_FIRMWARE = "9.00"
 PS4_HEN_VERSION = "GoldHEN v2.4b18.3"
 
-# IP do PC que roda o bot: defina uma string para fixar, ou None para detectar
-_PC_IP_FIXO = None
+# IP do console na rede local (obrigatório) — definido no .env
+PS4_IP = os.getenv("PS4_IP", "").strip()
 
 
 def _detect_pc_ip() -> str:
@@ -72,7 +79,8 @@ def _detect_pc_ip() -> str:
         return ""
 
 
-PC_IP = _PC_IP_FIXO or _detect_pc_ip()
+# IP do PC que roda o bot: fixe com PC_IP no .env ou deixe vazio para detectar
+PC_IP = os.getenv("PC_IP", "").strip() or _detect_pc_ip()
 
 # Porta do DirectPackageInstaller
 DPI_PORT = 8080
@@ -98,10 +106,9 @@ PREFERRED_REGIONS = [Region.USA, Region.EUR, Region.JPN, Region.ASIA]
 # ===========================================================================
 # ARMAZENAMENTO
 # ===========================================================================
-DOWNLOAD_DIR = Path("/mnt/HDD/Downloads/PS4")
-DIRECT_PACKAGE_INSTALLER_PATH = Path(
-    "/home/veli/Documentos/DirectPackageInstaller/DirectPackageInstaller.Desktop"
-)
+# Caminhos da sua máquina — definidos no .env
+DOWNLOAD_DIR = _env_path("DOWNLOAD_DIR", BASE_DIR / "downloads")
+DIRECT_PACKAGE_INSTALLER_PATH = _env_path("DIRECT_PACKAGE_INSTALLER_PATH")
 
 # ===========================================================================
 # DOWNLOADS (aria2c / 1fichier-dl)
@@ -109,7 +116,7 @@ DIRECT_PACKAGE_INSTALLER_PATH = Path(
 ARIA2C_MAX_CONNECTIONS = 8
 ARIA2C_SPLIT = 8
 
-FICHIER_DL_CLI_DIR = Path.home() / "Projects" / "1fichier-dl-cli"
+FICHIER_DL_CLI_DIR = _env_path("FICHIER_DL_CLI_DIR", Path.home() / "Projects" / "1fichier-dl-cli")
 
 # ===========================================================================
 # KITSUNE / FALLBACK

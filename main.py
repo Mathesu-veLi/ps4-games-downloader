@@ -27,11 +27,14 @@ def _validate_environment() -> list[str]:
             problems.append(f"  • '{binary}' não encontrado no PATH (instale-o no sistema).")
 
     dpi = config.DIRECT_PACKAGE_INSTALLER_PATH
-    if not dpi.exists():
+    if dpi is None or not dpi.exists():
         problems.append(
-            f"  • DirectPackageInstaller não encontrado em: {dpi}\n"
-            f"    (Configure DIRECT_PACKAGE_INSTALLER_PATH no config.py)"
+            f"  • DirectPackageInstaller não encontrado em: {dpi or '(não configurado)'}\n"
+            f"    (Configure DIRECT_PACKAGE_INSTALLER_PATH no .env)"
         )
+
+    if not config.PS4_IP:
+        problems.append("  • PS4_IP não configurado no .env")
 
     if not config.TELEGRAM_BOT_TOKEN or config.TELEGRAM_BOT_TOKEN == "seu_token_telegram_aqui":
         problems.append("  • TELEGRAM_BOT_TOKEN não configurado no .env")
@@ -45,7 +48,8 @@ def _environment_warnings() -> list[str]:
     if not config.FICHIER_DL_CLI_DIR.is_dir():
         warnings.append(
             f"  • Clone do 1fichier-dl-cli não encontrado em: {config.FICHIER_DL_CLI_DIR}\n"
-            f"    (Opcional: só os downloads via 1fichier ficam indisponíveis)\n"
+            f"    (Opcional: só os downloads via 1fichier ficam indisponíveis;\n"
+            f"    o caminho pode ser ajustado com FICHIER_DL_CLI_DIR no .env)\n"
             f"    git clone https://github.com/Mathesu-veLi/1fichier-dl.git {config.FICHIER_DL_CLI_DIR}"
         )
     return warnings
