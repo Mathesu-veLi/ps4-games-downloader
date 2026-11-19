@@ -3,7 +3,8 @@ import re
 import time
 import logging
 from abc import ABC, abstractmethod
-from typing import List, Optional
+from enum import Enum
+from typing import List, Optional, Sequence
 from pydantic import BaseModel, Field
 
 import config
@@ -17,8 +18,8 @@ class SelectedGameRelease(BaseModel):
     title: str = Field(description="Título da postagem/edição vencedora")
     cusa: str = Field(description="Código CUSA da versão (ex: CUSA00900 ou CUSA03173)")
     region: str = Field(description="Região (ex: USA, EUR, JPN)")
-    has_portuguese_audio: bool = Field(description="Se possui áudio/voz em português")
-    has_portuguese_subtitles: bool = Field(description="Se possui legendas em português")
+    has_preferred_audio: bool = Field(description="Se possui áudio/voz no idioma preferido do usuário")
+    has_preferred_subtitles: bool = Field(description="Se possui legendas no idioma preferido do usuário")
     audio_languages: List[str] = Field(description="Lista de idiomas de áudio disponíveis")
     subtitle_languages: List[str] = Field(description="Lista de idiomas de legenda disponíveis")
     reason_for_choice: Optional[str] = Field(default=None, description="Explicação do porquê essa postagem venceu (preencher só quando há múltiplas versões semelhantes do mesmo jogo para comparar)")
@@ -42,12 +43,7 @@ PERFIL DO CONSOLE DE DESTINO:
 COMPARAÇÃO E ESCOLHA ENTRE MÚLTIPLAS POSTAGENS / EDIÇÕES DO MESMO JOGO:
 O catálogo pode conter mais de uma postagem para o mesmo jogo (ex: "Bloodborne Complete Edition" vs "Bloodborne Game of The Year Edition").
 Você deve comparar TODAS as postagens candidatas fornecidas abaixo e escolher A MELHOR POSTAGEM E VERSÃO segundo as regras:
-1. Regra Fundamental de Idioma: A postagem/versão que tiver ÁUDIO / VOZ em Português (PT-BR) vence AUTOMATICAMENTE todas as outras que tiverem apenas legendas ou inglês.
-   - Exemplo clássico real: "Bloodborne Complete Edition" possui a versão CUSA00900 (USA) com dublagem e legendas em PT-BR para o mercado americano, enquanto "Bloodborne Game of The Year Edition" só possui versão europeia (EUR CUSA03173) com dublagem em inglês e apenas legendas em PT. Portanto, a Complete Edition DEVE ser a escolhida!
-2. Se nenhuma das postagens tiver voz em PT-BR, a que tiver LEGENDAS em Português (PT-BR) vence (preferência USA > EUR).
-3. Se houver empate no idioma, escolha a edição mais completa (Complete Edition / GOTY / Deluxe > Standard).
-   Se ainda houver empate entre edições equivalentes, SEMPRE dê preferência para a versão USA (ex: CUSA02299 para Marvel's Spider-Man) sobre a EUR (ex: CUSA11994). A versão USA costuma ter mais idiomas disponíveis e melhor compatibilidade. Nunca escolha EUR quando houver uma versão USA equivalente com o mesmo ou melhor suporte a idioma.
-4. Servidor de Download: SEMPRE dê preferência absoluta para links do servidor AKIRABOX (akirabox.com ou akirabox.to). O sistema resolve automaticamente a verificação Cloudflare Turnstile, então o Akirabox funciona sem intervenção manual. Se não houver Akirabox, selecione outro disponível (1fichier, VikingFile, etc.).
+{selection_rules}4. Servidor de Download: SEMPRE dê preferência absoluta para links do servidor AKIRABOX (akirabox.com ou akirabox.to). O sistema resolve automaticamente a verificação Cloudflare Turnstile, então o Akirabox funciona sem intervenção manual. Se não houver Akirabox, selecione outro disponível (1fichier, VikingFile, etc.).
 
 AVALIAÇÃO INTELIGENTE DE ATUALIZAÇÕES (UPDATES / MODS):
 O console do usuário é um {ps4_model} (hardware base com cooler e APU dimensionados para 30 FPS nos jogos pesados).
@@ -65,8 +61,8 @@ RESPONDA OBRIGATORIAMENTE EM FORMATO JSON ESTRUTURADO COM O SEGUINTE ESQUEMA:
   "title": "string",
   "cusa": "string",
   "region": "string",
-  "has_portuguese_audio": boolean,
-  "has_portuguese_subtitles": boolean,
+  "has_preferred_audio": boolean,
+  "has_preferred_subtitles": boolean,
   "audio_languages": ["string"],
   "subtitle_languages": ["string"],
   "reason_for_choice": "string ou null",
@@ -85,6 +81,28 @@ RESPONDA OBRIGATORIAMENTE EM FORMATO JSON ESTRUTURADO COM O SEGUINTE ESQUEMA:
 CONTEÚDO DAS POSTAGENS CANDIDATAS:
 {candidates_content}
 """
+
+
+def build_selection_rules(language: str, regions: Sequence) -> str:
+    """Regras 1 a 3 do prompt (idioma, região e desempate), a partir do config."""
+    names = [r.value if isinstance(r, Enum) else str(r).strip().upper() for r in regions]
+    names = [n for n in names if n]
+    if not names:
+        raise ValueError("PREFERRED_REGIONS não pode ser vazio.")
+    order = " > ".join(names)
+    return (
+        f"1. Regra Fundamental de Idioma: A postagem/versão que tiver ÁUDIO / VOZ em {language} "
+        "vence AUTOMATICAMENTE todas as outras que tiverem apenas legendas nesse idioma ou áudio em outros idiomas.\n"
+        f"   - Exemplo: se a Edição A tem uma versão {names[0]} com dublagem e legendas em {language} e a Edição B "
+        f"só tem versão de outra região com dublagem em inglês e apenas legendas em {language}, a Edição A DEVE ser a escolhida.\n"
+        f"   - Preencha \"has_preferred_audio\" e \"has_preferred_subtitles\" conforme o idioma {language}.\n"
+        f"2. Se nenhuma das postagens tiver voz em {language}, a que tiver LEGENDAS em {language} vence "
+        f"(preferência de região: {order}).\n"
+        "3. Se houver empate no idioma, escolha a edição mais completa (Complete Edition / GOTY / Deluxe > Standard).\n"
+        f"   Se ainda houver empate entre edições equivalentes, siga SEMPRE a ordem de preferência de região ({order}): "
+        "nunca escolha uma região menos preferida quando houver uma versão equivalente de região mais preferida "
+        f"com o mesmo ou melhor suporte ao idioma ({language}).\n"
+    )
 
 
 def _clean_json_response(raw_text: str) -> str:
@@ -245,7 +263,7 @@ def get_provider(model_override: Optional[str] = None) -> BaseLLMProvider:
 def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGameRelease:
     """
     Compara múltiplas postagens candidatas encontradas para a busca do jogo,
-    avaliando títulos, edições, suporte a idiomas (voz PT-BR > legenda PT-BR)
+    avaliando títulos, edições, suporte ao idioma preferido (voz > legenda) e região
     e selecionando a postagem e versão vencedora.
     """
     provider_name = config.LLM_PROVIDER
@@ -290,6 +308,7 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
         ps4_model=config.PS4_MODEL.value,
         ps4_firmware=config.PS4_FIRMWARE,
         ps4_hen_version=config.PS4_HEN_VERSION,
+        selection_rules=build_selection_rules(config.PREFERRED_LANGUAGE, config.PREFERRED_REGIONS),
         candidates_content=candidates_content,
         choice_instruction=choice_instruction,
         update_instruction=update_instruction,

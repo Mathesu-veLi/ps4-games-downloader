@@ -79,6 +79,24 @@ PC_IP = _PC_IP_FIXO or _detect_pc_ip()
 DPI_PORT = 8080
 
 # ===========================================================================
+# PREFERÊNCIAS DE VERSÃO — idioma e região usados pela LLM na escolha
+# ===========================================================================
+class Region(str, Enum):
+    USA = "USA"
+    EUR = "EUR"
+    JPN = "JPN"
+    ASIA = "ASIA"
+
+
+# Idioma desejado para áudio/voz e legendas, em texto livre (vai direto para o
+# prompt da LLM). Ex.: "Português (PT-BR)", "Inglês", "Espanhol", "Japonês".
+PREFERRED_LANGUAGE = "Português (PT-BR)"
+
+# Regiões em ordem de preferência: a primeira é a preferida e as seguintes
+# servem de desempate. Ex.: [Region.JPN, Region.ASIA, Region.USA, Region.EUR]
+PREFERRED_REGIONS = [Region.USA, Region.EUR, Region.JPN, Region.ASIA]
+
+# ===========================================================================
 # ARMAZENAMENTO
 # ===========================================================================
 DOWNLOAD_DIR = Path("/mnt/HDD/Downloads/PS4")
