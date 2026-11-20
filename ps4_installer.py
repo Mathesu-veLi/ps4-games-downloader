@@ -4,6 +4,7 @@ import logging
 from pathlib import Path
 from typing import Optional
 import config
+import pkg_verify
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,10 @@ async def send_pkg_to_ps4(pkg_path: Path) -> bool:
     pkg_path = Path(pkg_path).resolve()
     if not pkg_path.exists():
         raise FileNotFoundError(f"Arquivo PKG não encontrado: {pkg_path}")
+
+    # Garante que o .pkg está inteiro antes de gastar tempo enviando ao console
+    check = await pkg_verify.verify_pkg_async(pkg_path, compute_sha256=config.VERIFY_PKG_HASH)
+    logger.info(f"{pkg_path.name} verificado ({check.size} bytes)")
 
     dpi_path = config.DIRECT_PACKAGE_INSTALLER_PATH
     if dpi_path is None:

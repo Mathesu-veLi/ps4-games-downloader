@@ -11,6 +11,7 @@ import resolver
 import extractor
 import item_downloader
 import ps4_installer
+from pkg_verify import PkgVerificationError
 from logger_utils import GameLogger
 
 # Dependências de sistema exigidas pelo pipeline
@@ -198,7 +199,12 @@ async def run_cli(query: str):
             size_mb = pkg.stat().st_size / (2**20) if pkg.exists() else 0
             glog.log(f"Enviando {idx}/{len(all_pkgs)}: {pkg.name} ({size_mb:.1f} MB)", section="ps4")
             print(f"   Enviando {pkg.name}...")
-            success = await ps4_installer.send_pkg_to_ps4(pkg)
+            try:
+                success = await ps4_installer.send_pkg_to_ps4(pkg)
+            except PkgVerificationError as exc:
+                glog.log(f"Verificação do .pkg falhou: {exc}", section="ps4")
+                print(f"\n❌ {exc}\n   Apague o arquivo e baixe novamente.")
+                return
             glog.log(f"Resultado do envio de {pkg.name}: {'sucesso' if success else 'aviso/erro'}", section="ps4")
 
         glog.log(f"Todos os {len(all_pkgs)} PKGs foram transmitidos para o PS4.", section="ps4")

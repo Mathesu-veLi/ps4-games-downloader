@@ -110,6 +110,11 @@ PREFERRED_REGIONS = [Region.USA, Region.EUR, Region.JPN, Region.ASIA]
 DOWNLOAD_DIR = _env_path("DOWNLOAD_DIR", BASE_DIR / "downloads")
 DIRECT_PACKAGE_INSTALLER_PATH = _env_path("DIRECT_PACKAGE_INSTALLER_PATH")
 
+# Calcula e registra o SHA-256 de cada .pkg antes de enviá-lo ao PS4 (útil para
+# conferir com o hash da página, se houver). Ler pacotes de dezenas de GB leva
+# alguns minutos, então fica desligado por padrão.
+VERIFY_PKG_HASH = False
+
 # ===========================================================================
 # DOWNLOADS (aria2c / 1fichier-dl)
 # ===========================================================================

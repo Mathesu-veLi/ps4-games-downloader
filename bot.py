@@ -20,6 +20,7 @@ import resolver
 import extractor
 import item_downloader
 import ps4_installer
+from pkg_verify import PkgVerificationError
 from logger_utils import GameLogger
 from telegram_utils import md_escape, safe_edit
 
@@ -576,7 +577,18 @@ async def run_ps4_installation(
             f"🚀 **Enviando para o PS4 ({idx}/{len(pkgs)}):**\n`{pkg.name}`\n\nAguarde...",
             parse_mode="Markdown"
         )
-        success = await ps4_installer.send_pkg_to_ps4(pkg)
+        try:
+            success = await ps4_installer.send_pkg_to_ps4(pkg)
+        except PkgVerificationError as exc:
+            if glog:
+                glog.log(f"Verificação do .pkg falhou: {exc}", section="ps4")
+            await safe_edit(
+                status_msg,
+                f"❌ **O arquivo não passou na verificação e não foi enviado ao PS4:**\n`{md_escape(str(exc))}`\n\n"
+                "Apague o arquivo da pasta do jogo e peça o download novamente.",
+                parse_mode="Markdown"
+            )
+            return
         if glog:
             glog.log(f"Resultado do envio de {pkg.name}: {'sucesso' if success else 'aviso/erro'}", section="ps4")
         if not success:
