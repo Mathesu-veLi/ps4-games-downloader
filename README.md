@@ -209,7 +209,6 @@ Detalhes que importam:
 - **Akirabox**: o gateway (`akirabox.com/download/...`) redireciona para uma URL assinada no CDN. Se o próprio aria2c segue esse redirect, o CDN responde 403; por isso o `curl` resolve o redirect antes e o aria2c começa direto no CDN.
 - O status HTTP real de cada falha aparece no log (`código 22 (HTTP 403)`). Um link novo só é pedido quando o servidor recusa o link também para o `curl`.
 - Tokens e cookies são mascarados nos logs.
-- **HD mecânico / NTFS via FUSE**: a velocidade de escrita costuma ser o gargalo, não a rede. O projeto usa `--file-allocation=falloc` e `--disk-cache=256M`; se a velocidade ficar muito abaixo da do disco, compare baixando para um diretório em outro sistema de arquivos (ex.: `/tmp`).
 
 ## Logs
 
@@ -272,7 +271,6 @@ start_bot.sh stop_bot.sh controle do bot em segundo plano
 | HTTP 403 no download | rode `scripts/diagnostico_akirabox.py`; link expirado e bloqueio de IP têm sinais diferentes no log |
 | `Kitsune falhou ... Tentando método sem navegador` no log | esperado quando o navegador não está aberto; abra-o com a extensão para usar o Kitsune ou defina `USE_KITSUNE=false` |
 | Turnstile não passa | confirme o Chrome instalado e, no Linux, o `Xvfb`; teste com `TURNSOLVE_HEADLESS = False` |
-| Velocidade muito abaixo da esperada | compare com um download em `/tmp` para isolar o disco de destino |
 | PS4 não recebe o pacote | `/status` no bot; confira `PS4_IP`, `PS4_PORT` e o DirectPackageInstaller |
 
 ## Licença
