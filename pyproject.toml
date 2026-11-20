@@ -43,6 +43,7 @@ py-modules = [
     "ps4_installer",
     "ps4_http_server",
     "ps4_rpi_client",
+    "install_state",
     "resolver",
     "telegram_utils",
     "turnstile_solver",
