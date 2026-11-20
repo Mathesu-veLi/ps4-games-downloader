@@ -7,6 +7,22 @@ from typing import List, Optional
 logger = logging.getLogger(__name__)
 
 
+def _password_args(tool: str, pwd: str) -> List[str]:
+    """Argumento de senha de cada ferramenta.
+
+    Um `-p` vazio faz unrar/7z perguntarem a senha no terminal e travarem o bot;
+    sem senha, o unrar recebe `-p-` e o 7z fica sem a opção.
+    """
+    if pwd:
+        return [f"-p{pwd}"]
+    return ["-p-"] if tool == "unrar" else []
+
+
+def _mask_password(cmd: List[str]) -> str:
+    """Junta o comando para o log escondendo a senha (-p<senha>)."""
+    return " ".join("-p***" if part.startswith("-p") and part != "-p-" else part for part in cmd)
+
+
 async def extract_and_cleanup(file_path: Path, password: Optional[str] = None) -> List[Path]:
     """
     Verifica se o arquivo baixado é um .pkg ou arquivo compactado (.rar, .zip, .7z).
@@ -38,13 +54,13 @@ async def extract_and_cleanup(file_path: Path, password: Optional[str] = None) -
         unrar_cmd = [
             "unrar",
             "x",
-            f"-p{pwd}",
+            *_password_args("unrar", pwd),
             "-o+",
             "-y",
             str(file_path),
             str(extract_dir) + "/"
         ]
-        logger.info(f"Executando unrar: {' '.join(unrar_cmd)}")
+        logger.info(f"Executando unrar: {_mask_password(unrar_cmd)}")
         proc = await asyncio.create_subprocess_exec(*unrar_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         out, err = await proc.communicate()
         if proc.returncode == 0:
@@ -57,12 +73,12 @@ async def extract_and_cleanup(file_path: Path, password: Optional[str] = None) -
         seven_zip_cmd = [
             "7z",
             "x",
-            f"-p{pwd}",
+            *_password_args("7z", pwd),
             f"-o{extract_dir}",
             "-y",
             str(file_path)
         ]
-        logger.info(f"Executando 7z: {' '.join(seven_zip_cmd)}")
+        logger.info(f"Executando 7z: {_mask_password(seven_zip_cmd)}")
         proc = await asyncio.create_subprocess_exec(*seven_zip_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         out, err = await proc.communicate()
         if proc.returncode == 0:
