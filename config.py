@@ -105,6 +105,10 @@ RPI_CALL_EXIT_ON_FINISH = os.getenv("RPI_CALL_EXIT_ON_FINISH", "false").lower() 
 # Se True, aguarda a conclusão da instalação via polling de progresso.
 RPI_WAIT_FOR_COMPLETION = os.getenv("RPI_WAIT_FOR_COMPLETION", "true").lower() == "true"
 
+# Tempo máximo total de espera pela instalação via RPI (segundos).
+# Jogos grandes (40-80 GB) podem demorar bastante; padrão 1 hora.
+RPI_INSTALL_TOTAL_TIMEOUT = int(os.getenv("RPI_INSTALL_TOTAL_TIMEOUT", "3600"))
+
 # ===========================================================================
 # VERSION PREFERENCES — language and region used by LLM in selection
 # ===========================================================================

@@ -285,3 +285,26 @@ async def _send_pkg_to_ps4_dpi(pkg_path: Path, headless: bool = True) -> bool:
     logger.info(f"DirectPackageInstaller return: {output_str}")
 
     return process.returncode == 0
+
+
+def sort_pkgs_for_installation(pkgs: list[Path]) -> list[Path]:
+    """
+    Ordena .pkgs para instalação na ordem recomendada:
+    1. Jogo base (não contém 'update' nem 'dlc')
+    2. Update (contém 'update')
+    3. DLCs (contém 'dlc'), ordenados pelo número se houver (DLC 1, DLC 2, ...)
+    """
+    def _sort_key(pkg: Path) -> tuple[int, int, str]:
+        name = pkg.name.lower()
+        if "dlc" in name:
+            # Extrai número do DLC para ordenação (DLC 1, DLC 2, etc.)
+            import re
+            match = re.search(r"dlc\s*(\d+)", name)
+            dlc_num = int(match.group(1)) if match else 0
+            return (2, dlc_num, name)
+        if "update" in name:
+            return (1, 0, name)
+        # Jogo base
+        return (0, 0, name)
+
+    return sorted(pkgs, key=_sort_key)

@@ -20,6 +20,8 @@ from typing import Any, Callable, Optional
 
 import httpx
 
+import config
+
 logger = logging.getLogger(__name__)
 
 # --- Endpoints da API do Remote PKG Installer (confirmados via dashboard v3.58) ---
@@ -36,7 +38,8 @@ REQUEST_TIMEOUT = 10.0
 # Intervalo entre polls de progresso (segundos).
 PROGRESS_POLL_INTERVAL = 5.0
 # Tempo máximo total de espera pela instalação (segundos).
-INSTALL_TOTAL_TIMEOUT = 600.0  # 10 minutos
+# Usa config.RPI_INSTALL_TOTAL_TIMEOUT se definido; padrão 3600s (1 hora).
+INSTALL_TOTAL_TIMEOUT = config.RPI_INSTALL_TOTAL_TIMEOUT
 
 
 class RPiClientError(RuntimeError):

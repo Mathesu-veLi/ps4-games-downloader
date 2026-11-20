@@ -750,6 +750,9 @@ async def run_ps4_installation(
         glog.section(f"Sending PKGs to PS4: {game_title}")
         glog.log_json("Files to be sent", [str(p) for p in pkgs], section="ps4")
 
+    # Ordena pacotes: jogo base -> update -> DLCs (ordem recomendada para instalação).
+    pkgs = ps4_installer.sort_pkgs_for_installation(pkgs)
+
     # Start DirectPackageInstaller headless once to keep port 8080 open.
     # Quando o Remote PKG Installer está habilitado, o DPI não é necessário:
     # o PS4 baixa o .pkg sozinho via HTTP servido pelo PC.

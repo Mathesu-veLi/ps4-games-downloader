@@ -196,6 +196,8 @@ async def run_cli(query: str):
             return
 
         print("🚀 Starting installation on PS4 via DirectPackageInstaller...")
+        # Ordena pacotes: jogo base -> update -> DLCs (ordem recomendada para instalação).
+        all_pkgs = ps4_installer.sort_pkgs_for_installation(all_pkgs)
         for idx, pkg in enumerate(all_pkgs, start=1):
             size_mb = pkg.stat().st_size / (2**20) if pkg.exists() else 0
             glog.log(f"Sending {idx}/{len(all_pkgs)}: {pkg.name} ({size_mb:.1f} MB)", section="ps4")
