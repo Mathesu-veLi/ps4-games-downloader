@@ -3,7 +3,7 @@ import re
 import shutil
 import logging
 from pathlib import Path
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import BotCommand, Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     ApplicationBuilder,
     CommandHandler,
@@ -56,6 +56,22 @@ def _log_cancel_click(user_id: int, event_found: bool) -> None:
             f.write(line)
     except Exception as e:
         logger.warning(f"Não foi possível escrever no cancel_clicks.log: {e}")
+
+
+# Comandos do bot: registrados no Telegram (menu "/") e listados na ajuda.
+BOT_COMMANDS = [
+    BotCommand("start", "Mostra as instruções"),
+    BotCommand("ajuda", "Lista os comandos"),
+    BotCommand("status", "Status do PS4 e do disco"),
+    BotCommand("fila", "Mostra os pedidos na fila"),
+    BotCommand("cancelar", "Cancela seus pedidos"),
+    BotCommand("espaco", "Espaço livre em disco"),
+    BotCommand("ps4", "Verifica se o PS4 está online"),
+]
+
+
+def commands_help() -> str:
+    return "\n".join(f"/{c.command} - {c.description}" for c in BOT_COMMANDS)
 
 
 def is_user_authorized(user_id: int) -> bool:
@@ -126,8 +142,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "📦 Extrairei e removerei os arquivos compactados\n"
         "🚀 E instalarei diretamente no seu PS4 via DirectPackageInstaller!\n\n"
         "Comandos disponíveis:\n"
-        "/status - Verifica conexão com o PS4 e espaço no HDD\n"
-        "/help - Ajuda e instruções"
+        f"{commands_help()}"
     )
     await update.message.reply_text(msg, parse_mode="Markdown")
 
@@ -152,11 +167,37 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "📊 **Status do Sistema:**\n\n"
         f"🕹️ **PS4 ({config.PS4_IP}):** {ps4_status}\n"
         f"💻 **PC Host:** {config.PC_IP}\n"
-        f"💾 **Espaço Livre no HDD:** {free_gb} GB de {total_gb} GB\n"
+        f"💾 **Espaço livre em disco:** {free_gb} GB de {total_gb} GB\n"
         f"📁 **Pasta de Download:** `{config.DOWNLOAD_DIR}`\n"
         f"🌐 **Site Catálogo:** `https://dlpsgame.com`"
     )
     await update.message.reply_text(msg, parse_mode="Markdown")
+
+
+async def space_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not is_user_authorized(user.id):
+        return
+
+    free_gb = free_space_gb(config.DOWNLOAD_DIR)
+    total_gb = shutil.disk_usage(config.DOWNLOAD_DIR).total // (2**30)
+    enough = "✅" if free_gb >= config.MIN_FREE_SPACE_GB else "⚠️ abaixo do mínimo"
+    await update.message.reply_text(
+        f"💾 **Espaço em disco:** {free_gb} GB livres de {total_gb} GB {enough}\n"
+        f"📁 `{config.DOWNLOAD_DIR}`\n"
+        f"Mínimo para novos pedidos: {config.MIN_FREE_SPACE_GB} GB",
+        parse_mode="Markdown",
+    )
+
+
+async def ps4_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not is_user_authorized(user.id):
+        return
+
+    online = await asyncio.to_thread(ps4_installer.is_ps4_online)
+    status = "🟢 Online" if online else "🔴 Offline ou inacessível"
+    await update.message.reply_text(f"🕹️ **PS4 ({config.PS4_IP or 'IP não configurado'}):** {status}", parse_mode="Markdown")
 
 
 async def queue_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -807,6 +848,14 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
             glog.finish(status=finish_status, summary=game_title)
 
 
+async def post_init(app) -> None:
+    """Registra os comandos no Telegram para aparecerem no menu "/" do chat."""
+    try:
+        await app.bot.set_my_commands(BOT_COMMANDS)
+    except Exception as exc:
+        logger.warning(f"Não foi possível registrar os comandos no Telegram: {exc}")
+
+
 def main():
     if not config.TELEGRAM_BOT_TOKEN or config.TELEGRAM_BOT_TOKEN == "seu_token_telegram_aqui":
         print("ERRO: TELEGRAM_BOT_TOKEN não está preenchido no seu arquivo .env!")
@@ -821,13 +870,16 @@ def main():
 
     # concurrent_updates: sem isso o bot só trata a próxima mensagem/botão quando o
     # download atual termina, e /fila, /cancelar e o botão de cancelar não funcionam.
-    app = ApplicationBuilder().token(config.TELEGRAM_BOT_TOKEN).concurrent_updates(True).build()
+    app = ApplicationBuilder().token(config.TELEGRAM_BOT_TOKEN).concurrent_updates(True).post_init(post_init).build()
 
     app.add_handler(CommandHandler("start", start_command))
     app.add_handler(CommandHandler("status", status_command))
     app.add_handler(CommandHandler("help", start_command))
+    app.add_handler(CommandHandler("ajuda", start_command))
     app.add_handler(CommandHandler("fila", queue_command))
     app.add_handler(CommandHandler("cancelar", cancel_command))
+    app.add_handler(CommandHandler("espaco", space_command))
+    app.add_handler(CommandHandler("ps4", ps4_command))
     app.add_handler(CallbackQueryHandler(button_callback_handler))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_game_request))
 
