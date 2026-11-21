@@ -21,7 +21,7 @@ import extractor
 import item_downloader
 import ps4_installer
 from pkg_verify import PkgVerificationError
-from job_queue import Job, JobQueue
+from job_queue import STATUS_RUNNING, Job, JobQueue
 from logger_utils import GameLogger
 from telegram_utils import md_escape, safe_edit
 
@@ -135,6 +135,51 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"🌐 **Site Catálogo:** `https://dlpsgame.com`"
     )
     await update.message.reply_text(msg, parse_mode="Markdown")
+
+
+async def queue_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not is_user_authorized(user.id):
+        return
+
+    jobs = job_queue.jobs()
+    if not jobs:
+        await update.message.reply_text("📭 A fila está vazia.")
+        return
+
+    lines = ["📋 **Fila de pedidos:**\n"]
+    waiting_number = 0
+    for job in jobs:
+        owner = " (seu)" if job.user_id == user.id else ""
+        if job.status == STATUS_RUNNING:
+            lines.append(f"▶️ {md_escape(job.query)}{owner} — em andamento")
+        else:
+            waiting_number += 1
+            lines.append(f"{waiting_number}. {md_escape(job.query)}{owner}")
+    await update.message.reply_text("\n".join(lines), parse_mode="Markdown")
+
+
+async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not is_user_authorized(user.id):
+        return
+
+    result = job_queue.cancel_user(user.id)
+    if result.nothing:
+        await update.message.reply_text("ℹ️ Você não tem pedidos em andamento nem na fila.")
+        return
+
+    # Interrompe o download que estiver rodando agora (se já tiver começado)
+    event = active_downloads.get(user.id)
+    if event:
+        event.set()
+
+    parts = []
+    if result.running_cancelled:
+        parts.append("o pedido em andamento foi interrompido")
+    if result.waiting_removed:
+        parts.append(f"{result.waiting_removed} pedido(s) saíram da fila")
+    await update.message.reply_text("⏹️ " + " e ".join(parts).capitalize() + ".")
 
 
 async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -742,6 +787,8 @@ def main():
     app.add_handler(CommandHandler("start", start_command))
     app.add_handler(CommandHandler("status", status_command))
     app.add_handler(CommandHandler("help", start_command))
+    app.add_handler(CommandHandler("fila", queue_command))
+    app.add_handler(CommandHandler("cancelar", cancel_command))
     app.add_handler(CallbackQueryHandler(button_callback_handler))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_game_request))
 
