@@ -87,6 +87,20 @@ def item_already_downloaded(item_name: str, pkg_names: list[str]) -> bool:
     return False
 
 
+def free_space_gb(path: Path) -> int:
+    """Espaço livre, em GB inteiros, no disco onde fica `path` (cria a pasta se preciso)."""
+    path.mkdir(parents=True, exist_ok=True)
+    return shutil.disk_usage(path).free // (2**30)
+
+
+def low_space_message(free_gb: int) -> str:
+    return (
+        f"💾 **Espaço insuficiente:** restam {free_gb} GB livres em `{config.DOWNLOAD_DIR}` "
+        f"e o mínimo configurado é {config.MIN_FREE_SPACE_GB} GB.\n"
+        "Libere espaço e envie o pedido novamente."
+    )
+
+
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     if not is_user_authorized(user.id):
@@ -193,6 +207,11 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
     if not query:
         return
 
+    free_gb = free_space_gb(config.DOWNLOAD_DIR)
+    if free_gb < config.MIN_FREE_SPACE_GB:
+        await update.message.reply_text(low_space_message(free_gb), parse_mode="Markdown")
+        return
+
     job = job_queue.add(user.id, query)
     ahead = job_queue.position(job)
     if ahead:
@@ -206,6 +225,11 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         await update.message.reply_text(f"🗑️ `{query}` foi removido da fila.", parse_mode="Markdown")
         return
     try:
+        # Na espera, o pedido da frente pode ter ocupado o disco: confere de novo.
+        free_gb = free_space_gb(config.DOWNLOAD_DIR)
+        if free_gb < config.MIN_FREE_SPACE_GB:
+            await update.message.reply_text(low_space_message(free_gb), parse_mode="Markdown")
+            return
         await _process_game_request(update, context, job)
     finally:
         job_queue.release(job)

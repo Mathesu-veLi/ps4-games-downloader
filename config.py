@@ -106,6 +106,10 @@ PREFERRED_REGIONS = [Region.USA, Region.EUR, Region.JPN, Region.ASIA]
 # ===========================================================================
 # ARMAZENAMENTO
 # ===========================================================================
+# Espaço livre mínimo (GB) em DOWNLOAD_DIR para aceitar um novo pedido. Um jogo
+# grande pode passar de 40 GB e a extração do .rar precisa de espaço extra.
+MIN_FREE_SPACE_GB = 60
+
 # Caminhos da sua máquina — definidos no .env
 DOWNLOAD_DIR = _env_path("DOWNLOAD_DIR", BASE_DIR / "downloads")
 DIRECT_PACKAGE_INSTALLER_PATH = _env_path("DIRECT_PACKAGE_INSTALLER_PATH")
