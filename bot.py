@@ -21,6 +21,7 @@ import extractor
 import item_downloader
 import ps4_installer
 from pkg_verify import PkgVerificationError
+from job_queue import Job, JobQueue
 from logger_utils import GameLogger
 from telegram_utils import md_escape, safe_edit
 
@@ -37,6 +38,9 @@ pending_installations = {}
 
 # Eventos de cancelamento de download ativos por user_id
 active_downloads: dict[int, asyncio.Event] = {}
+
+# Fila de pedidos: um jogo por vez
+job_queue = JobQueue()
 
 # Arquivo de log dedicado para rastrear cliques no botão de cancelar
 CANCEL_LOG_FILE = Path(__file__).resolve().parent / "cancel_clicks.log"
@@ -134,14 +138,37 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Entrada dos pedidos de jogo: coloca na fila e processa um por vez."""
     user = update.effective_user
     if not is_user_authorized(user.id):
         await update.message.reply_text("⛔ Você não tem autorização para usar este bot.")
         return
 
-    query = update.message.text.strip()
+    query = (update.message.text or "").strip()
     if not query:
         return
+
+    job = job_queue.add(user.id, query)
+    ahead = job_queue.position(job)
+    if ahead:
+        await update.message.reply_text(
+            f"⏳ `{query}` entrou na fila (posição {ahead}). Use /fila para acompanhar "
+            "ou /cancelar para desistir.",
+            parse_mode="Markdown",
+        )
+
+    if not await job_queue.acquire(job):
+        await update.message.reply_text(f"🗑️ `{query}` foi removido da fila.", parse_mode="Markdown")
+        return
+    try:
+        await _process_game_request(update, context, job)
+    finally:
+        job_queue.release(job)
+
+
+async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE, job: Job):
+    user = update.effective_user
+    query = job.query
 
     user_info = f"{user.full_name} (ID: {user.id}"
     if user.username:
@@ -206,6 +233,12 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
 
         await safe_edit(status_msg, summary_text, parse_mode="Markdown")
+
+        if job.cancelled:
+            glog.log("Pedido cancelado pelo usuário antes de iniciar os downloads.")
+            finish_status = "CANCELADO_USUARIO"
+            await safe_edit(status_msg, f"{summary_text}\n\n⏹️ **Pedido cancelado.**", parse_mode="Markdown")
+            return
 
         # Prioridade de servidores para download:
         #   0 = Akirabox (preferido: links diretos estáveis, Turnstile resolvido automaticamente)
@@ -400,6 +433,8 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
         # 4. Processa cada arquivo da fila
         for item_name, raw_url in download_queue:
             # Se um download anterior foi cancelado, para a fila inteira
+            if job.cancelled:
+                download_cancelled = True
             if download_cancelled:
                 break
 
@@ -700,7 +735,9 @@ def main():
             "poderá baixar e instalar jogos. Preencha os IDs autorizados no .env."
         )
 
-    app = ApplicationBuilder().token(config.TELEGRAM_BOT_TOKEN).build()
+    # concurrent_updates: sem isso o bot só trata a próxima mensagem/botão quando o
+    # download atual termina, e /fila, /cancelar e o botão de cancelar não funcionam.
+    app = ApplicationBuilder().token(config.TELEGRAM_BOT_TOKEN).concurrent_updates(True).build()
 
     app.add_handler(CommandHandler("start", start_command))
     app.add_handler(CommandHandler("status", status_command))
