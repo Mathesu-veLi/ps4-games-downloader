@@ -87,6 +87,14 @@ def item_already_downloaded(item_name: str, pkg_names: list[str]) -> bool:
     return False
 
 
+async def notify(context: ContextTypes.DEFAULT_TYPE, chat_id: int, text: str) -> None:
+    """Envia uma mensagem nova (que gera notificação no celular, ao contrário de editar)."""
+    try:
+        await context.bot.send_message(chat_id=chat_id, text=text, parse_mode="Markdown")
+    except Exception as exc:
+        logger.warning(f"Não foi possível enviar a notificação: {exc}")
+
+
 def free_space_gb(path: Path) -> int:
     """Espaço livre, em GB inteiros, no disco onde fica `path` (cria a pasta se preciso)."""
     path.mkdir(parents=True, exist_ok=True)
@@ -612,6 +620,13 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
             )
             finish_status = "CANCELADO_USUARIO"
             return
+
+        failed_note = f"\n⚠️ Falharam: {len(failed_items)} item(ns)." if failed_items else ""
+        await notify(
+            context,
+            update.effective_chat.id,
+            f"✅ Download de *{md_escape(parsed.title)}* finalizado.{failed_note}",
+        )
 
         # 5. Instalação no PS4
         glog.section("5. Instalação no PS4")
