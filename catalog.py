@@ -141,27 +141,27 @@ def _query_variations(query: str) -> list[str]:
     "Spider man", "spiderman").
     """
     q = query.strip()
-    variations = {q}
-
-    # Remove hífens e espaços
-    variations.add(q.replace("-", "").replace(" ", ""))
-    variations.add(q.replace("-", " "))
-    variations.add(q.replace(" ", "-"))
-    variations.add(q.replace("-", " ").replace(" ", "-"))
+    candidates = [
+        q,
+        # Remove hífens e espaços
+        q.replace("-", "").replace(" ", ""),
+        q.replace("-", " "),
+        q.replace(" ", "-"),
+        q.replace("-", " ").replace(" ", "-"),
+    ]
 
     # Remove artigos comuns no início
     for article in ("the ", "o ", "a ", "os ", "as "):
         if q.lower().startswith(article):
-            variations.add(q[len(article):].strip())
+            candidates.append(q[len(article):].strip())
 
     # Versão apenas alfanumérica (tira pontuação)
-    alnum = re.sub(r"[^a-z0-9]", "", q.lower())
-    if alnum:
-        variations.add(alnum)
+    candidates.append(re.sub(r"[^a-z0-9]", "", q.lower()))
 
-    # Filtra strings vazias e mantém ordem de preferência
-    ordered = [q] + [v for v in variations if v and v != q]
-    return ordered
+    # Mantém a ordem de preferência (a consulta original primeiro), sem repetidas
+    # nem vazias. A ordem precisa ser estável: um set embaralhava as tentativas
+    # a cada execução.
+    return list(dict.fromkeys(v for v in candidates if v))
 
 
 async def search_games(query: str, limit: int = 5) -> list[dict]:
