@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ps4-games-downloader"
+version = "0.1.0"
+description = "Bot de Telegram e CLI que busca, baixa, extrai e instala jogos de PS4."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+# Apenas dependências diretas (as transitivas são resolvidas pelo pip).
+dependencies = [
+    "beautifulsoup4>=4.15",
+    "google-genai>=1.0",
+    "httpx>=0.28.1",
+    "openai>=3.59",
+    "patchright>=1.52,<2",
+    "pydantic>=2.14",
+    "python-dotenv>=1.2",
+    "python-telegram-bot>=22.8",
+]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.5"]
+
+[tool.setuptools]
+py-modules = [
+    "bot",
+    "candidates",
+    "catalog",
+    "config",
+    "downloader",
+    "extractor",
+    "fastforward",
+    "fichier_downloader",
+    "item_downloader",
+    "job_queue",
+    "llm_parser",
+    "logger_utils",
+    "main",
+    "pkg_verify",
+    "ps4_installer",
+    "resolver",
+    "telegram_utils",
+    "turnstile_solver",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = [".browser-profile", ".venv", "logs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+# Linhas longas existem em mensagens e prompts; não há formatador automático.
+ignore = ["E501"]

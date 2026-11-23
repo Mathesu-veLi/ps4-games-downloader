@@ -22,7 +22,7 @@ fi
 # Verifica se o ambiente virtual existe
 if [[ ! -x "$VENV/bin/python" ]]; then
     echo "❌ Ambiente virtual não encontrado em $VENV"
-    echo "   Crie com: python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt"
+    echo "   Crie com: python3 -m venv .venv && source .venv/bin/activate && pip install -e ."
     exit 1
 fi
 
