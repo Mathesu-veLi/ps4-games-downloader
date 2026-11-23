@@ -1,20 +1,20 @@
 import asyncio
-import re
+import html as html_lib
 import logging
+import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Optional
 from urllib.parse import urljoin, urlparse
-from pathlib import Path
 
 import httpx
 from bs4 import BeautifulSoup
-import html as html_lib
 
 import config
 import fichier_downloader
 from downloader import mask_url
-from turnstile_solver import turnstile_solver, TurnstileSolverError
 from fastforward import resolve_shortlink
+from turnstile_solver import TurnstileSolverError, turnstile_solver
 
 # O Kitsune só é importado quando realmente vai ser usado, para o bot funcionar
 # mesmo sem o pacote/navegador Kitsune instalado.

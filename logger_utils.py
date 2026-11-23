@@ -11,7 +11,6 @@ from typing import Any, Optional
 
 import config
 
-
 LOGS_DIR = Path(getattr(config, "LOGS_DIR", config.BASE_DIR / "logs"))
 LOGS_DIR.mkdir(parents=True, exist_ok=True)
 

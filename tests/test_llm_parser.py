@@ -42,7 +42,7 @@ class LlmLogTests(unittest.TestCase):
         raw = FIXTURE.read_text(encoding="utf-8")
         pages = [
             {"title": "Jogo PS4", "url": url,
-             "content_html": "".join(f"<p>{html.escape(l)}</p>" for l in body.splitlines())}
+             "content_html": "".join(f"<p>{html.escape(row)}</p>" for row in body.splitlines())}
             for _, url, body in re.findall(r"##### (\d+) (\S+)\n(.*?)(?=\n##### |\Z)", raw, re.S)
         ]
         with logger_utils.GameLogger("Spider-man") as glog:

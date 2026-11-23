@@ -1,16 +1,16 @@
 import asyncio
 import hashlib
-import re
-import os
-import time
 import logging
+import os
+import re
+import time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import unquote, urlparse, urlsplit
 
-from config import DOWNLOAD_DIR, ARIA2C_MAX_CONNECTIONS, ARIA2C_SPLIT
+from config import ARIA2C_MAX_CONNECTIONS, ARIA2C_SPLIT, DOWNLOAD_DIR
 
 logger = logging.getLogger(__name__)
 

@@ -37,7 +37,7 @@ class FormatCandidateTests(unittest.TestCase):
 
     def test_akirabox_vem_primeiro_e_sem_parametro_de_afiliado(self):
         text = fmt(1)
-        line = next(l for l in text.splitlines() if l.strip().startswith("Update 1.14 (7.50+)"))
+        line = next(row for row in text.splitlines() if row.strip().startswith("Update 1.14 (7.50+)"))
         self.assertLess(line.index("[Akirabox]"), line.index("[1fichier]"))
         self.assertNotIn("af=", text)
 

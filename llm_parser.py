@@ -1,10 +1,11 @@
 import json
+import logging
 import re
 import time
-import logging
 from abc import ABC, abstractmethod
 from enum import Enum
 from typing import List, Optional, Sequence
+
 from pydantic import BaseModel, Field
 
 import config
@@ -152,8 +153,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         auth_header_name: Optional[str] = None,
         auth_header_value: Optional[str] = None,
     ):
-        from openai import OpenAI
         import httpx
+        from openai import OpenAI
 
         self._strip_auth = strip_auth
         self._base_url = base_url or None

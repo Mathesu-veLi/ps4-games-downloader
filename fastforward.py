@@ -11,7 +11,7 @@ import base64
 import logging
 import re
 from typing import Optional
-from urllib.parse import urljoin, urlparse, unquote, parse_qs
+from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
 logger = logging.getLogger(__name__)
 

@@ -1,28 +1,29 @@
 import asyncio
+import logging
 import re
 import shutil
-import logging
 from pathlib import Path
-from telegram import BotCommand, Update, InlineKeyboardButton, InlineKeyboardMarkup
+
+from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     ApplicationBuilder,
-    CommandHandler,
-    MessageHandler,
     CallbackQueryHandler,
+    CommandHandler,
     ContextTypes,
+    MessageHandler,
     filters,
 )
 
-import config
 import catalog
-import llm_parser
-import resolver
+import config
 import extractor
 import item_downloader
+import llm_parser
 import ps4_installer
-from pkg_verify import PkgVerificationError
+import resolver
 from job_queue import STATUS_RUNNING, Job, JobQueue
 from logger_utils import GameLogger
+from pkg_verify import PkgVerificationError
 from telegram_utils import md_escape, safe_edit
 
 logging.basicConfig(

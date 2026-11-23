@@ -106,7 +106,9 @@ class DownloaderTests(unittest.TestCase):
         return asyncio.run(downloader.download_file(host.url, output_dir=self.dir, retry_delay=0.1))
 
     def test_aceita_servidor_que_recusa_accept_de_metalink(self):
-        rule = lambda h: 403 if "metalink" in h.headers.get("Accept", "") or h.headers.get("Want-Digest") else None
+        def rule(h):
+            return 403 if "metalink" in h.headers.get("Accept", "") or h.headers.get("Want-Digest") else None
+
         with FakeHost(rule) as host:
             path = self.run_download(host)
             self.assertEqual(path.read_bytes(), DATA)
@@ -114,7 +116,9 @@ class DownloaderTests(unittest.TestCase):
 
     def test_gateway_que_recusa_aria2c_usa_cdn_com_varias_conexoes(self):
         downloader._build_aria2c_cmd = blocks_aria2c
-        rule = lambda h: 403 if "blocked" in h.headers.get("User-Agent", "") else None
+        def rule(h):
+            return 403 if "blocked" in h.headers.get("User-Agent", "") else None
+
         with FakeHost(rule, redirect=True) as host:
             path = self.run_download(host)
             self.assertEqual(path.read_bytes(), DATA)
@@ -133,7 +137,9 @@ class DownloaderTests(unittest.TestCase):
 
     def test_sem_redirect_cai_para_curl(self):
         downloader._build_aria2c_cmd = blocks_aria2c
-        rule = lambda h: 403 if "blocked" in h.headers.get("User-Agent", "") else None
+        def rule(h):
+            return 403 if "blocked" in h.headers.get("User-Agent", "") else None
+
         with FakeHost(rule) as host:
             path = self.run_download(host)
             self.assertEqual(path.read_bytes(), DATA)
@@ -160,7 +166,9 @@ class DownloaderTests(unittest.TestCase):
         downloader._build_aria2c_cmd = blocks_aria2c
         downloader._CURL_PROGRESS_INTERVAL = 0.3
         calls = []
-        rule = lambda h: 403 if "blocked" in h.headers.get("User-Agent", "") else None
+        def rule(h):
+            return 403 if "blocked" in h.headers.get("User-Agent", "") else None
+
         with FakeHost(rule, delay=0.08) as host:
             path = asyncio.run(downloader.download_file(
                 host.url, output_dir=self.dir, retry_delay=0.1,

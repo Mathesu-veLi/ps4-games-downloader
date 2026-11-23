@@ -4,15 +4,15 @@ import logging
 import shutil
 import sys
 
-import config
 import catalog
-import llm_parser
-import resolver
+import config
 import extractor
 import item_downloader
+import llm_parser
 import ps4_installer
-from pkg_verify import PkgVerificationError
+import resolver
 from logger_utils import GameLogger
+from pkg_verify import PkgVerificationError
 
 # Dependências de sistema exigidas pelo pipeline
 _REQUIRED_BINARIES = ["aria2c", "curl", "unrar", "7z"]

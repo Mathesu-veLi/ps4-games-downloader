@@ -1,8 +1,9 @@
 import asyncio
-import socket
 import logging
+import socket
 from pathlib import Path
 from typing import Optional
+
 import config
 import pkg_verify
 
