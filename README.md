@@ -43,7 +43,7 @@ flowchart LR
    O idioma e a ordem das regiões vêm de `PREFERRED_LANGUAGE` e `PREFERRED_REGIONS` no `config.py` (veja [Idioma e região](#idioma-e-região)). O modelo também devolve o update mais adequado ao seu console/firmware, as DLCs e a senha dos arquivos de cada versão.
 3. **Resolução de links** (`resolver.py`): converte as páginas em URLs diretas.
    - **Kitsune primeiro**: com `USE_KITSUNE = True` no `config.py` (padrão), o bot tenta resolver pelo navegador aberto com a extensão Kitsune. Se o Kitsune der erro (por exemplo, navegador fechado), cai automaticamente no método sem navegador abaixo.
-   - Método sem navegador, para Akirabox: HTTP direto; quando a página só libera o link depois do Cloudflare Turnstile, abre um Chrome real via [patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python) (`turnstile_solver.py`). Pastas (`/folder`) são expandidas em um link por arquivo.
+   - Método sem navegador, para Akirabox: HTTP direto; quando a página só libera o link depois do Cloudflare Turnstile, abre um Chromium real via [patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python) (`turnstile_solver.py`). Pastas (`/folder`) são expandidas em um link por arquivo.
    - Links encurtados de agregadores: resolvidos por HTTP (`fastforward.py`).
    - 1fichier: usa o engine do [1fichier-dl-cli](https://github.com/Mathesu-veLi/1fichier-dl) (opcional).
 4. **Download** (`downloader.py`, `item_downloader.py`): veja [Estratégia de download](#estratégia-de-download).
@@ -62,8 +62,8 @@ Pacotes `.pkg` já baixados por completo na pasta do jogo são pulados; download
 | `unrar`, `7z` | extração |
 | Python 3.10+ | execução (`venv` recomendado) |
 | Navegador Firefox-based (Zen, Floorp...) com a extensão Kitsune *(opcional)* | primeira opção para resolver links; sem ele o bot usa o método sem navegador |
-| Google Chrome (ou Edge/Chromium) | Turnstile do Akirabox no método sem navegador |
-| `Xvfb` *(opcional)* | esconder a janela do Chrome durante o Turnstile |
+| Chromium do patchright (`patchright install chromium`) | Turnstile do Akirabox no método sem navegador |
+| `Xvfb` *(opcional)* | esconder a janela do Chromium durante o Turnstile |
 | [DirectPackageInstaller](https://github.com/marcussacana/DirectPackageInstaller) | instalação remota no PS4 |
 | [1fichier-dl-cli](https://github.com/Mathesu-veLi/1fichier-dl) *(opcional)* | links do 1fichier |
 
@@ -82,6 +82,7 @@ cd ps4-games-downloader
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
+patchright install chromium   # navegador usado no Turnstile do Akirabox
 
 cp .env.example .env
 ```
@@ -126,7 +127,7 @@ Caminhos aceitam `~`. Não há senha global para arquivos: cada arquivo usa a se
 | LLM | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_FALLBACK_MODELS` |
 | Logs | `LOGS_DIR`, `LOG_LEVEL` |
 
-Os parâmetros do Turnstile (Chrome visível em display virtual, perfil em `.browser-profile/`, 60 s de timeout) e do 1fichier-dl (sem proxy, sem sobrescrever) ficam fixos no código, porque não há motivo para ajustá-los por usuário.
+Os parâmetros do Turnstile (Chromium visível em display virtual, perfil em `.browser-profile/`, 60 s de timeout) e do 1fichier-dl (sem proxy, sem sobrescrever) ficam fixos no código, porque não há motivo para ajustá-los por usuário.
 
 ### Idioma e região
 
@@ -289,7 +290,7 @@ catalog.py               busca no catálogo
 candidates.py            formatação das postagens candidatas
 llm_parser.py            provedores de LLM e escolha da versão
 resolver.py              resolução de links (Akirabox, 1fichier, encurtados)
-turnstile_solver.py      Turnstile via Chrome real (patchright), usado no método sem navegador
+turnstile_solver.py      Turnstile via Chromium real (patchright), usado no método sem navegador
 fastforward.py           resolução HTTP de links encurtados
 downloader.py            aria2c / curl, sondas e retomada
 fichier_downloader.py    engine do 1fichier-dl-cli
@@ -314,7 +315,7 @@ start_bot.sh stop_bot.sh controle do bot em segundo plano
 | `Ambiente não está preparado` ao iniciar | instale o binário citado ou corrija o caminho em `config.py` |
 | HTTP 403 no download | rode `scripts/diagnostico_akirabox.py`; link expirado e bloqueio de IP têm sinais diferentes no log |
 | `Kitsune falhou ... Tentando método sem navegador` no log | esperado quando o navegador não está aberto; abra-o com a extensão para usar o Kitsune ou defina `USE_KITSUNE = False` no `config.py` |
-| Turnstile não passa | confirme o Google Chrome instalado e, no Linux, o `Xvfb` (a janela abre em um display virtual); veja os arquivos `akirabox-turnstile-*` salvos em `logs/` |
+| Turnstile não passa | confirme que rodou `patchright install chromium` e, no Linux, o `Xvfb` (a janela abre em um display virtual); veja os arquivos `akirabox-turnstile-*` salvos em `logs/` |
 | `Espaço insuficiente` ao pedir um jogo | libere espaço em `DOWNLOAD_DIR` ou ajuste `MIN_FREE_SPACE_GB` |
 | `O arquivo não passou na verificação` | o `.pkg` está incompleto ou corrompido: apague-o da pasta do jogo e peça de novo |
 | `PS4_IP não configurado` ao iniciar | defina `PS4_IP` no `.env` |

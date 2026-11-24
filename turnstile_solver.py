@@ -115,7 +115,7 @@ class _PatchrightSolver:
         self,
         headless: bool = False,
         virtual_display: bool = True,
-        browser_type: str = "chrome",
+        browser_type: str = "chromium",
         profile_dir: Optional[Path] = None,
         useragent: Optional[str] = None,
         timeout: int = 60,
@@ -322,12 +322,12 @@ class _PatchrightSolver:
 
 
 # Instância global. Os parâmetros ficam fixos aqui de propósito: o Turnstile do
-# Akirabox só passa de forma confiável com um Chrome real e visível (aberto em
+# Akirabox só passa de forma confiável com um Chromium real e visível (aberto em
 # um display virtual no Linux), então não há o que ajustar por usuário.
 turnstile_solver = _PatchrightSolver(
     headless=False,
     virtual_display=True,
-    browser_type="chrome",
+    browser_type="chromium",
     profile_dir=config.BASE_DIR / ".browser-profile",
     useragent=None,
     timeout=60,
