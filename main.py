@@ -14,43 +14,43 @@ import resolver
 from logger_utils import GameLogger
 from pkg_verify import PkgVerificationError
 
-# Dependências de sistema exigidas pelo pipeline
+# System dependencies required by the pipeline
 _REQUIRED_BINARIES = ["aria2c", "curl", "unrar", "7z"]
 
 
 def _validate_environment() -> list[str]:
-    """Verifica se as dependências de sistema e caminhos críticos existem.
-    Retorna uma lista de mensagens de problema (vazia se tudo estiver OK)."""
+    """Checks if system dependencies and critical paths exist.
+    Returns a list of problem messages (empty if everything is OK)."""
     problems: list[str] = []
 
     for binary in _REQUIRED_BINARIES:
         if shutil.which(binary) is None:
-            problems.append(f"  • '{binary}' não encontrado no PATH (instale-o no sistema).")
+            problems.append(f"  • '{binary}' not found in PATH (install it on the system).")
 
     dpi = config.DIRECT_PACKAGE_INSTALLER_PATH
     if dpi is None or not dpi.exists():
         problems.append(
-            f"  • DirectPackageInstaller não encontrado em: {dpi or '(não configurado)'}\n"
-            f"    (Configure DIRECT_PACKAGE_INSTALLER_PATH no .env)"
+            f"  • DirectPackageInstaller not found at: {dpi or '(not configured)'}\n"
+            f"    (Configure DIRECT_PACKAGE_INSTALLER_PATH in .env)"
         )
 
     if not config.PS4_IP:
-        problems.append("  • PS4_IP não configurado no .env")
+        problems.append("  • PS4_IP not configured in .env")
 
     if not config.TELEGRAM_BOT_TOKEN or config.TELEGRAM_BOT_TOKEN == "seu_token_telegram_aqui":
-        problems.append("  • TELEGRAM_BOT_TOKEN não configurado no .env")
+        problems.append("  • TELEGRAM_BOT_TOKEN not configured in .env")
 
     return problems
 
 
 def _environment_warnings() -> list[str]:
-    """Avisos sobre itens opcionais ausentes (não impedem o início)."""
+    """Warnings about missing optional items (does not prevent startup)."""
     warnings: list[str] = []
     if not config.FICHIER_DL_CLI_DIR.is_dir():
         warnings.append(
-            f"  • Clone do 1fichier-dl-cli não encontrado em: {config.FICHIER_DL_CLI_DIR}\n"
-            f"    (Opcional: só os downloads via 1fichier ficam indisponíveis;\n"
-            f"    o caminho pode ser ajustado com FICHIER_DL_CLI_DIR no .env)\n"
+            f"  • 1fichier-dl-cli clone not found at: {config.FICHIER_DL_CLI_DIR}\n"
+            f"    (Optional: only 1fichier downloads become unavailable;\n"
+            f"    the path can be adjusted with FICHIER_DL_CLI_DIR in .env)\n"
             f"    git clone https://github.com/Mathesu-veLi/1fichier-dl.git {config.FICHIER_DL_CLI_DIR}"
         )
     return warnings
@@ -58,51 +58,51 @@ def _environment_warnings() -> list[str]:
 
 async def run_cli(query: str):
     with GameLogger(query, user_info="CLI") as glog:
-        glog.section("Execução via CLI")
+        glog.section("CLI Execution")
 
         print("\n========================================================")
-        print(f"🎮 PS4 Games Downloader (Modo CLI) - Busca: {query}")
-        print(f"📝 Log detalhado: {glog.filepath}")
+        print(f"🎮 PS4 Games Downloader (CLI Mode) - Search: {query}")
+        print(f"📝 Detailed log: {glog.filepath}")
         print("========================================================\n")
 
-        glog.log(f"Iniciando execução CLI para '{query}'")
+        glog.log(f"Starting CLI execution for '{query}'")
 
-        print("🔍 1. Pesquisando no catálogo (https://dlpsgame.com)...")
+        print("🔍 1. Searching catalog (https://dlpsgame.com)...")
         results = await catalog.search_games(query, limit=3)
         if not results:
-            glog.log(f"Nenhum resultado encontrado para '{query}'.")
-            print(f"❌ Nenhum resultado encontrado para '{query}'.")
-            glog.finish(status="SEM RESULTADOS")
+            glog.log(f"No results found for '{query}'.")
+            print(f"❌ No results found for '{query}'.")
+            glog.finish(status="NO RESULTS")
             return
 
-        glog.log_json("Resultados encontrados", results)
-        print(f"✅ {len(results)} candidatos encontrados:")
+        glog.log_json("Results found", results)
+        print(f"✅ {len(results)} candidates found:")
         for r in results:
             print(f"   • {r['title']} ({r['url']})")
 
-        print("\n📄 2. Obtendo conteúdo das páginas em paralelo...")
-        glog.section("Carregamento das páginas candidatas")
+        print("\n📄 2. Fetching page content in parallel...")
+        glog.section("Loading candidate pages")
         candidate_pages = await asyncio.gather(*[catalog.get_game_page_content(r["url"]) for r in results])
         for page in candidate_pages:
             glog.log(
-                f"Página carregada: {page['title']} ({page['url']}) - "
-                f"{len(page.get('raw_html', ''))} caracteres de HTML"
+                f"Page loaded: {page['title']} ({page['url']}) - "
+                f"{len(page.get('raw_html', ''))} HTML characters"
             )
 
-        print("\n🧠 3. Comparando edições, suporte a idiomas e patches com a LLM...")
-        glog.section("Análise e escolha da versão pela LLM")
+        print("\n🧠 3. Comparing editions, language support and patches with the LLM...")
+        glog.section("Analysis and version choice by LLM")
         parsed = llm_parser.parse_game_candidates(candidate_pages, query)
-        glog.log_json("Versão vencedora retornada pela LLM", parsed)
+        glog.log_json("Winning version returned by LLM", parsed)
 
         print("\n--------------------------------------------------------")
-        print(f"Título: {parsed.title}")
-        print(f"CUSA: {parsed.cusa} | Região: {parsed.region}")
-        print(f"Áudio em {config.PREFERRED_LANGUAGE}: {'Sim' if parsed.has_preferred_audio else 'Não'} ({', '.join(parsed.audio_languages)})")
-        print(f"Legendas em {config.PREFERRED_LANGUAGE}: {'Sim' if parsed.has_preferred_subtitles else 'Não'} ({', '.join(parsed.subtitle_languages)})")
-        print(f"Update Selecionado: {parsed.update_title or 'Padrão'}")
-        print(f"Motivo do Update: {parsed.reason_for_update_choice or 'Otimizado para PS4 Slim'}")
-        print(f"Critério da versão: {parsed.reason_for_choice}")
-        print(f"Senha dos arquivos: {parsed.archive_password}")
+        print(f"Title: {parsed.title}")
+        print(f"CUSA: {parsed.cusa} | Region: {parsed.region}")
+        print(f"Audio in {config.PREFERRED_LANGUAGE}: {'Yes' if parsed.has_preferred_audio else 'No'} ({', '.join(parsed.audio_languages)})")
+        print(f"Subtitles in {config.PREFERRED_LANGUAGE}: {'Yes' if parsed.has_preferred_subtitles else 'No'} ({', '.join(parsed.subtitle_languages)})")
+        print(f"Selected Update: {parsed.update_title or 'Default'}")
+        print(f"Reason for Update: {parsed.reason_for_update_choice or 'Optimized for PS4 Slim'}")
+        print(f"Version criterion: {parsed.reason_for_choice}")
+        print(f"Archive password: {parsed.archive_password}")
         print("--------------------------------------------------------\n")
 
         download_queue = []
@@ -115,25 +115,25 @@ async def run_cli(query: str):
             download_queue.append((f"DLC {idx}", dlc_url))
 
         if not download_queue:
-            glog.log("Nenhum link de download retornado pela LLM.")
-            print("❌ Nenhum link de download pôde ser extraído para esta versão.")
-            glog.finish(status="SEM LINKS")
+            glog.log("No download link returned by the LLM.")
+            print("❌ No download link could be extracted for this version.")
+            glog.finish(status="NO LINKS")
             return
 
         safe_title = "".join(c for c in parsed.title if c.isalnum() or c in (" ", "_", "-")).strip()
         game_dir = config.DOWNLOAD_DIR / safe_title
         game_dir.mkdir(parents=True, exist_ok=True)
 
-        # Pastas do Akirabox têm vários arquivos; expande antes de baixar.
+        # Akirabox folders contain multiple files; expand before downloading.
         expanded_queue = []
         for name, raw_url in download_queue:
             if "akirabox" in raw_url.lower() and "/folder" in raw_url.lower():
-                print(f"\n📂 Expandindo pasta Akirabox: {raw_url}")
+                print(f"\n📂 Expanding Akirabox folder: {raw_url}")
                 try:
                     folder_files = await resolver.resolve_akirabox_folder(raw_url)
                 except Exception as e:
-                    glog.log(f"Falha ao expandir pasta {raw_url}: {e}", section="download", level="WARNING")
-                    print(f"   ⚠️ Falha ao expandir pasta: {e}")
+                    glog.log(f"Failed to expand folder {raw_url}: {e}", section="download", level="WARNING")
+                    print(f"   ⚠️ Failed to expand folder: {e}")
                 else:
                     for file_idx, file_url in enumerate(folder_files, start=1):
                         expanded_queue.append((f"{name}.{file_idx}", file_url))
@@ -141,20 +141,20 @@ async def run_cli(query: str):
                 expanded_queue.append((name, raw_url))
         download_queue = expanded_queue
 
-        glog.section("Resolução de links e downloads")
+        glog.section("Link resolution and downloads")
         glog.log_json(
-            "Fila de downloads",
+            "Download queue",
             [{"item": name, "url": url} for name, url in download_queue],
         )
-        glog.log(f"Pasta de destino: {game_dir}")
-        print(f"📁 Pasta de destino no HDD: {game_dir}")
+        glog.log(f"Destination folder: {game_dir}")
+        print(f"📁 Destination folder on HDD: {game_dir}")
 
         all_pkgs = []
         failed_items = []
 
         for name, raw_url in download_queue:
-            glog.log(f"Processando item: {name}", section="download")
-            glog.log(f"URL original: {raw_url}", section="download")
+            glog.log(f"Processing item: {name}", section="download")
+            glog.log(f"Original URL: {raw_url}", section="download")
 
             try:
                 downloaded_file = await item_downloader.download_item(
@@ -165,56 +165,56 @@ async def run_cli(query: str):
                     notify=print,
                 )
                 size_mb = downloaded_file.stat().st_size / (2**20) if downloaded_file.exists() else 0
-                glog.log(f"Download concluído: {downloaded_file} ({size_mb:.1f} MB)", section="download")
+                glog.log(f"Download completed: {downloaded_file} ({size_mb:.1f} MB)", section="download")
 
-                print(f"\n📦 Processando / Descompactando {downloaded_file.name}...")
+                print(f"\n📦 Processing / Extracting {downloaded_file.name}...")
                 pkgs = await extractor.extract_and_cleanup(downloaded_file, parsed.archive_password)
                 all_pkgs.extend(pkgs)
-                glog.log(f"PKGs prontos ({name}): {[p.name for p in pkgs]}", section="extração")
+                glog.log(f"PKGs ready ({name}): {[p.name for p in pkgs]}", section="extraction")
                 for p in pkgs:
-                    print(f"   PKG pronto: {p.name}")
+                    print(f"   PKG ready: {p.name}")
             except Exception as e:
                 glog.log_error(f"download:{name}", e)
-                print(f"   ❌ Falha em {name}: {e}")
+                print(f"   ❌ Failed in {name}: {e}")
                 failed_items.append(name)
 
         if not all_pkgs:
-            glog.log(f"Nenhum PKG baixado. Falhas: {failed_items}", section="download", level="ERROR")
-            print("\n❌ Nenhum PKG pôde ser baixado.")
-            glog.finish(status="FALHOU_DOWNLOAD", summary=parsed.title)
+            glog.log(f"No PKG downloaded. Failures: {failed_items}", section="download", level="ERROR")
+            print("\n❌ No PKG could be downloaded.")
+            glog.finish(status="DOWNLOAD_FAILED", summary=parsed.title)
             return
 
-        glog.section("Instalação no PS4")
-        print(f"\n🕹️ Verificando status do PS4 ({config.PS4_IP})...")
+        glog.section("Installation on PS4")
+        print(f"\n🕹️ Checking PS4 status ({config.PS4_IP})...")
         ps4_online = ps4_installer.is_ps4_online()
         glog.log(f"PS4 online: {ps4_online}")
         if not ps4_online:
-            glog.log("PS4 offline; pacotes prontos no HDD.", section="ps4")
-            print(f"⚠️ O PS4 está offline ou inacessível. Os PKGs estão prontos na pasta {game_dir}.")
-            glog.finish(status="AGUARDANDO PS4", summary=parsed.title)
+            glog.log("PS4 offline; packages ready on HDD.", section="ps4")
+            print(f"⚠️ The PS4 is offline or inaccessible. PKGs are ready in folder {game_dir}.")
+            glog.finish(status="WAITING_FOR_PS4", summary=parsed.title)
             return
 
-        print("🚀 Iniciando instalação no PS4 via DirectPackageInstaller...")
+        print("🚀 Starting installation on PS4 via DirectPackageInstaller...")
         for idx, pkg in enumerate(all_pkgs, start=1):
             size_mb = pkg.stat().st_size / (2**20) if pkg.exists() else 0
-            glog.log(f"Enviando {idx}/{len(all_pkgs)}: {pkg.name} ({size_mb:.1f} MB)", section="ps4")
-            print(f"   Enviando {pkg.name}...")
+            glog.log(f"Sending {idx}/{len(all_pkgs)}: {pkg.name} ({size_mb:.1f} MB)", section="ps4")
+            print(f"   Sending {pkg.name}...")
             try:
                 success = await ps4_installer.send_pkg_to_ps4(pkg)
             except PkgVerificationError as exc:
-                glog.log(f"Verificação do .pkg falhou: {exc}", section="ps4")
-                print(f"\n❌ {exc}\n   Apague o arquivo e baixe novamente.")
+                glog.log(f".pkg verification failed: {exc}", section="ps4")
+                print(f"\n❌ {exc}\n   Delete the file and download again.")
                 return
-            glog.log(f"Resultado do envio de {pkg.name}: {'sucesso' if success else 'aviso/erro'}", section="ps4")
+            glog.log(f"Send result for {pkg.name}: {'success' if success else 'warning/error'}", section="ps4")
 
-        glog.log(f"Todos os {len(all_pkgs)} PKGs foram transmitidos para o PS4.", section="ps4")
-        print("\n🎉 Processo concluído com sucesso!")
+        glog.log(f"All {len(all_pkgs)} PKGs were transmitted to the PS4.", section="ps4")
+        print("\n🎉 Process completed successfully!")
 
 
 def main():
     problems = _validate_environment()
     if problems:
-        print("\n❌ Ambiente não está preparado. Resolva os itens abaixo antes de usar o bot:\n")
+        print("\n❌ Environment is not ready. Resolve the items below before using the bot:\n")
         for p in problems:
             print(p)
         print()
@@ -222,7 +222,7 @@ def main():
 
     warnings = _environment_warnings()
     if warnings:
-        print("\n⚠️  Itens opcionais ausentes:\n")
+        print("\n⚠️  Missing optional items:\n")
         for w in warnings:
             print(w)
         print()
@@ -231,13 +231,13 @@ def main():
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         level=getattr(logging, config.LOG_LEVEL, logging.INFO),
     )
-    # Não registre URLs da API do Telegram, pois elas contêm o token do bot.
+    # Do not log Telegram API URLs, as they contain the bot token.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
 
     parser = argparse.ArgumentParser(description="PS4 Games Downloader & Installer")
-    parser.add_argument("query", nargs="?", help="Nome do jogo para baixar via CLI")
-    parser.add_argument("--bot", action="store_true", help="Inicia o bot do Telegram")
+    parser.add_argument("query", nargs="?", help="Game name to download via CLI")
+    parser.add_argument("--bot", action="store_true", help="Starts the Telegram bot")
 
     args = parser.parse_args()
 

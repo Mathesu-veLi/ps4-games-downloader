@@ -26,7 +26,7 @@ class ExtractorTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir = Path(tmp.name)
-        self.archive = self.dir / "jogo.part1.rar"
+        self.archive = self.dir / "game.part1.rar"
         self.archive.write_bytes(b"rar")
         self.calls: list[list[str]] = []
         self.results: list[FakeProc] = []
@@ -36,7 +36,7 @@ class ExtractorTest(unittest.TestCase):
         self.calls.append(list(cmd))
         proc = self.results.pop(0)
         if proc.returncode == 0 and self.create_pkg:
-            (self.dir / "jogo.pkg").write_bytes(b"pkg")
+            (self.dir / "game.pkg").write_bytes(b"pkg")
         return proc
 
     def extract(self, path=None, password=PASSWORD):
@@ -56,18 +56,18 @@ class ExtractorTest(unittest.TestCase):
     def test_rar_usa_unrar_com_a_senha_e_apaga_o_compactado(self):
         self.results = [FakeProc(0)]
         pkgs = self.extract()
-        self.assertEqual([p.name for p in pkgs], ["jogo.pkg"])
+        self.assertEqual([p.name for p in pkgs], ["game.pkg"])
         self.assertEqual(self.calls[0][0], "unrar")
         self.assertIn(f"-p{PASSWORD}", self.calls[0])
         self.assertFalse(self.archive.exists())
 
     def test_se_unrar_falha_tenta_7z(self):
-        self.results = [FakeProc(1, b"erro"), FakeProc(0)]
+        self.results = [FakeProc(1, b"error"), FakeProc(0)]
         self.extract()
         self.assertEqual([c[0] for c in self.calls], ["unrar", "7z"])
 
     def test_zip_vai_direto_para_7z(self):
-        zipped = self.dir / "jogo.zip"
+        zipped = self.dir / "game.zip"
         zipped.write_bytes(b"zip")
         self.results = [FakeProc(0)]
         self.extract(zipped)
@@ -75,10 +75,10 @@ class ExtractorTest(unittest.TestCase):
         self.assertFalse(zipped.exists())
 
     def test_falha_do_7z_vira_erro(self):
-        self.results = [FakeProc(1), FakeProc(2, b"senha errada")]
-        with self.assertRaisesRegex(RuntimeError, "senha errada"):
+        self.results = [FakeProc(1), FakeProc(2, b"wrong password")]
+        with self.assertRaisesRegex(RuntimeError, "wrong password"):
             self.extract()
-        self.assertTrue(self.archive.exists())  # não apaga se a extração falhou
+        self.assertTrue(self.archive.exists())  # does not delete if extraction failed
 
     def test_sem_pkg_depois_de_extrair(self):
         self.create_pkg = False
@@ -104,8 +104,8 @@ class ExtractorTest(unittest.TestCase):
 
 class MaskPasswordTest(unittest.TestCase):
     def test_mascara_apenas_o_argumento_de_senha(self):
-        cmd = ["unrar", "x", "-pSEGREDO", "-o+", "arquivo.rar"]
-        self.assertEqual(extractor._mask_password(cmd), "unrar x -p*** -o+ arquivo.rar")
+        cmd = ["unrar", "x", "-pSECRET", "-o+", "file.rar"]
+        self.assertEqual(extractor._mask_password(cmd), "unrar x -p*** -o+ file.rar")
 
     def test_p_menos_nao_e_senha(self):
         self.assertEqual(extractor._mask_password(["unrar", "-p-"]), "unrar -p-")

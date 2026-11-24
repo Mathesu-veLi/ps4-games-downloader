@@ -1,4 +1,4 @@
-"""Fluxo de download de um item: engine, resolução de link e links expirados (com fakes)."""
+"""Item download flow: engine, link resolution and expired links (with fakes)."""
 import asyncio
 import sys
 import unittest
@@ -78,14 +78,14 @@ class ItemDownloaderTests(unittest.TestCase):
         self.download_results = [expired] * item_downloader.MAX_LINK_ATTEMPTS
         with self.assertRaises(item_downloader.ItemDownloadError) as ctx:
             self.run_item()
-        self.assertIn("após 4 links", str(ctx.exception))
+        self.assertIn("after 4 links", str(ctx.exception))
         self.assertEqual(len(self.resolve_calls), item_downloader.MAX_LINK_ATTEMPTS)
 
     def test_verificacao_humana_nao_repete(self):
         self.resolve_results = [resolver.ResolverHumanCheckError("captcha")]
         with self.assertRaises(item_downloader.ItemDownloadError) as ctx:
             self.run_item()
-        self.assertIn("verificação humana", str(ctx.exception))
+        self.assertIn("human verification", str(ctx.exception))
         self.assertEqual(len(self.resolve_calls), 1)
 
     def test_erro_do_downloader_nao_refaz_a_resolucao(self):
@@ -114,7 +114,7 @@ class ItemDownloaderTests(unittest.TestCase):
         self.assertEqual(len(self.engine_calls), item_downloader.ENGINE_ATTEMPTS)
 
     def test_engine_nao_repete_erro_permanente_nem_de_conexao(self):
-        for message in ("Senha incorreta para o arquivo 1fichier", "Name or service not known"):
+        for message in ("Incorrect password for the 1fichier file", "Name or service not known"):
             self.engine_calls.clear()
             self.engine_results = [RuntimeError(message)] * 3
             with self.assertRaises(item_downloader.ItemDownloadError):
@@ -135,7 +135,7 @@ class ItemDownloaderTests(unittest.TestCase):
         self.download_results = [asyncio.CancelledError()]
         with self.assertRaises(item_downloader.ItemDownloadError) as ctx:
             self.run_item(cancel_event=cancel)
-        self.assertIn("cancelado", str(ctx.exception))
+        self.assertIn("canceled", str(ctx.exception))
 
     def test_cancelamento_real_da_tarefa_nao_e_engolido(self):
         self.resolve_results = [self.resolved()]
@@ -148,7 +148,7 @@ class ItemDownloaderTests(unittest.TestCase):
         self.resolve_results = [self.resolved()]
         self.download_results = [Path("/tmp/x/f.pkg")]
         self.run_item(notify=messages.append)
-        self.assertTrue(any("Resolvendo" in m for m in messages))
+        self.assertTrue(any("Resolving" in m for m in messages))
         self.assertTrue(any("aria2c" in m for m in messages))
 
 

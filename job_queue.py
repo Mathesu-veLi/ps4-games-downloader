@@ -1,12 +1,12 @@
-"""Fila FIFO de pedidos de jogos: um download por vez, com cancelamento."""
+"""FIFO queue of game requests: one download at a time, with cancellation."""
 import asyncio
 import itertools
 import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-STATUS_WAITING = "na fila"
-STATUS_RUNNING = "em andamento"
+STATUS_WAITING = "waiting"
+STATUS_RUNNING = "running"
 
 
 @dataclass
@@ -32,8 +32,8 @@ class CancelResult:
 
 
 class JobQueue:
-    """Controla a ordem dos pedidos; quem chama executa o trabalho entre
-    `acquire` e `release`, e só um pedido por vez tem a vez."""
+    """Controls the order of requests; whoever calls executes the work between
+    `acquire` and `release`, and only one request at a time has the turn."""
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
@@ -53,19 +53,19 @@ class JobQueue:
         return [j for j in self._jobs if j.status == STATUS_WAITING and not j.cancelled]
 
     def jobs(self) -> list[Job]:
-        """Pedido em andamento (se houver) seguido dos que aguardam, em ordem."""
+        """Request in progress (if any) followed by those waiting, in order."""
         running = self.running
         return ([running] if running else []) + self.waiting()
 
     def position(self, job: Job) -> int:
-        """Quantos pedidos estão à frente (0 = é a vez dele ou já está rodando)."""
+        """How many requests are ahead (0 = it is his turn or already running)."""
         if job.status == STATUS_RUNNING:
             return 0
         waiting_before = [j for j in self.waiting() if j.id < job.id]
         return len(waiting_before) + (1 if self.running else 0)
 
     async def acquire(self, job: Job) -> bool:
-        """Espera a vez. Devolve False se o pedido foi cancelado enquanto esperava."""
+        """Waits for his turn. Returns False if the request was cancelled while waiting."""
         waiter = asyncio.ensure_future(self._lock.acquire())
         canceller = asyncio.ensure_future(job.cancel_signal.wait())
         try:
@@ -92,14 +92,14 @@ class JobQueue:
         return True
 
     def release(self, job: Job) -> None:
-        """Libera a vez (chamar sempre que `acquire` devolveu True) e tira o pedido da fila."""
+        """Releases the turn (always call when `acquire` returned True) and removes the request from the queue."""
         if job in self._jobs:
             self._jobs.remove(job)
         if self._lock.locked() and job.status == STATUS_RUNNING:
             self._lock.release()
 
     def cancel_user(self, user_id: int) -> CancelResult:
-        """Cancela os pedidos do usuário: remove os que aguardam e marca o em andamento."""
+        """Cancels the user's requests: removes those waiting and marks the one in progress."""
         removed = 0
         running = False
         for job in list(self._jobs):

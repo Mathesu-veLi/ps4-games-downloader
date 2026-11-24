@@ -16,48 +16,48 @@ logger = logging.getLogger(__name__)
 
 
 class SelectedGameRelease(BaseModel):
-    title: str = Field(description="Título da postagem/edição vencedora")
-    cusa: str = Field(description="Código CUSA da versão (ex: CUSA00900 ou CUSA03173)")
-    region: str = Field(description="Região (ex: USA, EUR, JPN)")
-    has_preferred_audio: bool = Field(description="Se possui áudio/voz no idioma preferido do usuário")
-    has_preferred_subtitles: bool = Field(description="Se possui legendas no idioma preferido do usuário")
-    audio_languages: List[str] = Field(description="Lista de idiomas de áudio disponíveis")
-    subtitle_languages: List[str] = Field(description="Lista de idiomas de legenda disponíveis")
-    reason_for_choice: Optional[str] = Field(default=None, description="Explicação do porquê essa postagem venceu (preencher só quando há múltiplas versões semelhantes do mesmo jogo para comparar)")
-    archive_password: str = Field(description="Senha para descompactar os arquivos encontrada na página (ou DLPSGAME.COM)")
-    game_base_url: Optional[str] = Field(description="Link de download do jogo base (Akirabox preferencial)")
-    update_title: Optional[str] = Field(description="Nome do update selecionado (ex: Update 1.09 + Free Cam + 30fps frame pacing fix)")
-    reason_for_update_choice: Optional[str] = Field(description="Explicação concisa do porquê esse update específico foi escolhido para o hardware do console")
-    update_url: Optional[str] = Field(description="Link de download do update ideal selecionado (Akirabox preferencial)")
-    dlc_urls: List[str] = Field(default_factory=list, description="Lista de links de download das DLCs (Akirabox preferencial)")
+    title: str = Field(description="Title of the winning post/edition")
+    cusa: str = Field(description="CUSA code of the version (e.g.: CUSA00900 or CUSA03173)")
+    region: str = Field(description="Region (e.g.: USA, EUR, JPN)")
+    has_preferred_audio: bool = Field(description="Whether it has audio/voice in the user's preferred language")
+    has_preferred_subtitles: bool = Field(description="Whether it has subtitles in the user's preferred language")
+    audio_languages: List[str] = Field(description="List of available audio languages")
+    subtitle_languages: List[str] = Field(description="List of available subtitle languages")
+    reason_for_choice: Optional[str] = Field(default=None, description="Explanation of why this post won (fill only when there are multiple similar versions of the same game to compare)")
+    archive_password: str = Field(description="Password to unpack files found on the page (or DLPSGAME.COM)")
+    game_base_url: Optional[str] = Field(description="Base game download link (Akirabox preferred)")
+    update_title: Optional[str] = Field(description="Name of the selected update (e.g.: Update 1.09 + Free Cam + 30fps frame pacing fix)")
+    reason_for_update_choice: Optional[str] = Field(description="Concise explanation of why this specific update was chosen for the console hardware")
+    update_url: Optional[str] = Field(description="Download link of the selected ideal update (Akirabox preferred)")
+    dlc_urls: List[str] = Field(default_factory=list, description="List of DLC download links (Akirabox preferred)")
 
 
-PROMPT_TEMPLATE = """Você é um especialista em curadoria e extração de dados de páginas de download de jogos de PS4 (no formato do site dlpsgame).
+PROMPT_TEMPLATE = """You are an expert in curation and data extraction from PS4 game download pages (in dlpsgame.com format).
 
-O usuário pediu o jogo: "{query}".
+The user requested the game: "{query}".
 
-PERFIL DO CONSOLE DE DESTINO:
-- Modelo: {ps4_model} (Hardware Base / Slim)
+TARGET CONSOLE PROFILE:
+- Model: {ps4_model} (Base / Slim hardware)
 - Firmware: {ps4_firmware}
 - Jailbreak: {ps4_hen_version}
 
-COMPARAÇÃO E ESCOLHA ENTRE MÚLTIPLAS POSTAGENS / EDIÇÕES DO MESMO JOGO:
-O catálogo pode conter mais de uma postagem para o mesmo jogo (ex: "Bloodborne Complete Edition" vs "Bloodborne Game of The Year Edition").
-Você deve comparar TODAS as postagens candidatas fornecidas abaixo e escolher A MELHOR POSTAGEM E VERSÃO segundo as regras:
-{selection_rules}4. Servidor de Download: SEMPRE dê preferência absoluta para links do servidor AKIRABOX (akirabox.com ou akirabox.to). O sistema resolve automaticamente a verificação Cloudflare Turnstile, então o Akirabox funciona sem intervenção manual. Se não houver Akirabox, selecione outro disponível (1fichier, VikingFile, etc.).
+COMPARISON AND CHOICE BETWEEN MULTIPLE POSTS / EDITIONS OF THE SAME GAME:
+The catalog may contain more than one post for the same game (e.g. "Bloodborne Complete Edition" vs "Bloodborne Game of The Year Edition").
+You must compare ALL candidate posts provided below and choose THE BEST POST AND VERSION according to the rules:
+{selection_rules}4. Download Server: ALWAYS give absolute preference to AKIRABOX server links (akirabox.com or akirabox.to). The system automatically resolves Cloudflare Turnstile verification, so Akirabox works without manual intervention. If there is no Akirabox, select another available one (1fichier, VikingFile, etc.).
 
-AVALIAÇÃO INTELIGENTE DE ATUALIZAÇÕES (UPDATES / MODS):
-O console do usuário é um {ps4_model} (hardware base com cooler e APU dimensionados para 30 FPS nos jogos pesados).
-Analise todas as opções de update disponíveis na postagem vencedora:
-- SE houver mods de estabilidade, frame pacing fix a 30 FPS ou correções específicas para console Base/Slim (ex: '30fps frame pacing fix', 'This is mainly for base PS4 users', 'stutter fix'): DÊ PREFERÊNCIA A ESTA OPÇÃO. No Bloodborne, por exemplo, o "Update 1.09 + Free Cam + 30fps frame pacing fix" é o ideal absoluto para PS4 Slim, corrigindo o problema histórico de frame pacing sem superaquecer o console.
-- EVITE patches agressivos de 1080p60fps ou 720p60fps para o PS4 Slim em jogos pesados, pois a GPU do Slim não sustenta 60fps, causa stuttering severo (prejudicial a jogos souls/ação) e superaquece o console (esses patches foram projetados para PS4 Pro ou emuladores).
-- Se os únicos updates modificados forem 60fps instáveis para Slim e não houver patch de frame pacing/estabilidade, selecione o Update oficial padrão mais recente (ex: Update 1.09 oficial).
-- Explique no campo "reason_for_update_choice" o motivo da escolha desse update considerando o console {ps4_model}.
+INTELLIGENT UPDATE EVALUATION (UPDATES / MODS):
+The user's console is a {ps4_model} (base hardware with cooler and APU sized for 30 FPS in heavy games).
+Analyze all update options available in the winning post:
+- IF there are stability mods, 30 FPS frame pacing fix or specific fixes for Base/Slim console (e.g. '30fps frame pacing fix', 'This is mainly for base PS4 users', 'stutter fix'): GIVE PREFERENCE TO THIS OPTION. In Bloodborne, for example, "Update 1.09 + Free Cam + 30fps frame pacing fix" is the absolute ideal for PS4 Slim, fixing the historical frame pacing problem without overheating the console.
+- AVOID aggressive 1080p60fps or 720p60fps patches for PS4 Slim in heavy games, because the Slim GPU does not sustain 60fps, causes severe stuttering (harmful to souls/action games) and overheats the console (these patches were designed for PS4 Pro or emulators).
+- If the only modified updates are unstable 60fps for Slim and there is no frame pacing/stability patch, select the latest official default Update (e.g. Update 1.09 official).
+- Explain in the field "reason_for_update_choice" the reason for choosing this update considering the {ps4_model} console.
 
-5. DLCs: Inclua todos os links de DLCs disponíveis para a versão escolhida (priorizando Akirabox).
-6. Senha (Password): Procure na página por texto indicando senha (ex: "Password: DLPSGAME.COM", "Password: ..."). Se não encontrar, deixe como string vazia.
+5. DLCs: Include all DLC links available for the chosen version (prioritizing Akirabox).
+6. Password (Password): Search the page for text indicating a password (e.g. "Password: DLPSGAME.COM", "Password: ..."). If not found, leave it as an empty string.
 
-RESPONDA OBRIGATORIAMENTE EM FORMATO JSON ESTRUTURADO COM O SEGUINTE ESQUEMA:
+RESPOND MANDATORILY IN STRUCTURED JSON FORMAT WITH THE FOLLOWING SCHEMA:
 {{
   "title": "string",
   "cusa": "string",
@@ -66,12 +66,12 @@ RESPONDA OBRIGATORIAMENTE EM FORMATO JSON ESTRUTURADO COM O SEGUINTE ESQUEMA:
   "has_preferred_subtitles": boolean,
   "audio_languages": ["string"],
   "subtitle_languages": ["string"],
-  "reason_for_choice": "string ou null",
+  "reason_for_choice": "string or null",
   "archive_password": "string",
-  "game_base_url": "string ou null",
-  "update_title": "string ou null",
-  "reason_for_update_choice": "string ou null",
-  "update_url": "string ou null",
+  "game_base_url": "string or null",
+  "update_title": "string or null",
+  "reason_for_update_choice": "string or null",
+  "update_url": "string or null",
   "dlc_urls": ["string"]
 }}
 
@@ -79,35 +79,35 @@ RESPONDA OBRIGATORIAMENTE EM FORMATO JSON ESTRUTURADO COM O SEGUINTE ESQUEMA:
 
 {update_instruction}
 
-CONTEÚDO DAS POSTAGENS CANDIDATAS:
+CANDIDATE POST CONTENT:
 {candidates_content}
 """
 
 
 def build_selection_rules(language: str, regions: Sequence) -> str:
-    """Regras 1 a 3 do prompt (idioma, região e desempate), a partir do config."""
+    """Rules 1 to 3 of the prompt (language, region and tie-break), from config."""
     names = [r.value if isinstance(r, Enum) else str(r).strip().upper() for r in regions]
     names = [n for n in names if n]
     if not names:
-        raise ValueError("PREFERRED_REGIONS não pode ser vazio.")
+        raise ValueError("PREFERRED_REGIONS cannot be empty.")
     order = " > ".join(names)
     return (
-        f"1. Regra Fundamental de Idioma: A postagem/versão que tiver ÁUDIO / VOZ em {language} "
-        "vence AUTOMATICAMENTE todas as outras que tiverem apenas legendas nesse idioma ou áudio em outros idiomas.\n"
-        f"   - Exemplo: se a Edição A tem uma versão {names[0]} com dublagem e legendas em {language} e a Edição B "
-        f"só tem versão de outra região com dublagem em inglês e apenas legendas em {language}, a Edição A DEVE ser a escolhida.\n"
-        f"   - Preencha \"has_preferred_audio\" e \"has_preferred_subtitles\" conforme o idioma {language}.\n"
-        f"2. Se nenhuma das postagens tiver voz em {language}, a que tiver LEGENDAS em {language} vence "
-        f"(preferência de região: {order}).\n"
-        "3. Se houver empate no idioma, escolha a edição mais completa (Complete Edition / GOTY / Deluxe > Standard).\n"
-        f"   Se ainda houver empate entre edições equivalentes, siga SEMPRE a ordem de preferência de região ({order}): "
-        "nunca escolha uma região menos preferida quando houver uma versão equivalente de região mais preferida "
-        f"com o mesmo ou melhor suporte ao idioma ({language}).\n"
+        f"1. Fundamental Language Rule: The post/version that has AUDIO / VOICE in {language} "
+        "wins AUTOMATICALLY over all others that have only subtitles in that language or audio in other languages.\n"
+        f"   - Example: if Edition A has a {names[0]} version with dubbing and subtitles in {language} and Edition B "
+        f"only has a version from another region with English dubbing and only subtitles in {language}, Edition A MUST be chosen.\n"
+        f"   - Fill \"has_preferred_audio\" and \"has_preferred_subtitles\" according to the {language} language.\n"
+        f"2. If none of the posts have voice in {language}, the one with SUBTITLES in {language} wins "
+        f"(region preference: {order}).\n"
+        "3. If there is a language tie, choose the most complete edition (Complete Edition / GOTY / Deluxe > Standard).\n"
+        f"   If there is still a tie between equivalent editions, ALWAYS follow the region preference order ({order}): "
+        "never choose a less preferred region when there is an equivalent version of a more preferred region "
+        f"with the same or better language support ({language}).\n"
     )
 
 
 def _clean_json_response(raw_text: str) -> str:
-    """Remove blocos de markdown ```json ... ``` se existirem."""
+    """Remove markdown ```json ... ``` blocks if they exist."""
     text = raw_text.strip()
     match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
     if match:
@@ -160,8 +160,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         self._base_url = base_url or None
 
         if strip_auth:
-            # Para o Kilo: faz requisições HTTP diretas com httpx, injetando X-API-Key
-            # e nunca enviando Authorization: Bearer (o gateway Kilo rejeita esse header).
+            # For Kilo: makes direct HTTP requests with httpx, injecting X-API-Key
+            # and never sending Authorization: Bearer (the Kilo gateway rejects this header).
             self._http_client = httpx.Client(
                 headers={auth_header_name: auth_header_value, "Content-Type": "application/json"},
                 timeout=60.0,
@@ -178,12 +178,12 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
     def generate_json(self, prompt: str) -> str:
         if self._strip_auth:
-            # Requisição direta via httpx (sem cliente OpenAI, sem Authorization header)
+            # Direct request via httpx (no OpenAI client, no Authorization header)
             url = f"{self._base_url}/chat/completions"
             body = {
                 "model": self.model,
                 "messages": [
-                    {"role": "system", "content": "Você é um assistente extrator de dados JSON estrito."},
+                    {"role": "system", "content": "You are a strict JSON data extraction assistant."},
                     {"role": "user", "content": prompt},
                 ],
                 "response_format": {"type": "json_object"},
@@ -197,7 +197,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         response = self.client.chat.completions.create(
             model=self.model,
             messages=[
-                {"role": "system", "content": "Você é um assistente extrator de dados JSON estrito."},
+                {"role": "system", "content": "You are a strict JSON data extraction assistant."},
                 {"role": "user", "content": prompt}
             ],
             response_format={"type": "json_object"},
@@ -212,20 +212,20 @@ def get_provider(model_override: Optional[str] = None) -> BaseLLMProvider:
     model = model_override or config.LLM_MODEL
     base_url = config.LLM_BASE_URL
 
-    logger.info(f"Inicializando provedor LLM: {provider} (modelo: {model})")
+    logger.info(f"Initializing LLM provider: {provider} (model: {model})")
 
     if provider == "gemini":
         if not api_key:
-            raise ValueError("LLM_API_KEY / GEMINI_API_KEY não configurada no .env para o provedor Gemini!")
+            raise ValueError("LLM_API_KEY / GEMINI_API_KEY not configured in .env for the Gemini provider!")
         return GeminiProvider(api_key=api_key, model=model)
 
     elif provider == "kilo":
         if not api_key:
-            raise ValueError("LLM_API_KEY não configurada no .env para o provedor Kilo!")
+            raise ValueError("LLM_API_KEY not configured in .env for the Kilo provider!")
         kilo_url = base_url or "https://ai-gateway.kilo.ai/api/v1"
         kilo_model = model if model != "gemini-2.5-flash" else "particle-ai/particle-1:free"
-        # O gateway Kilo autentica via header X-API-Key (não Authorization: Bearer).
-        # Remove o Authorization do cliente OpenAI e injeta X-API-Key.
+        # The Kilo gateway authenticates via the X-API-Key header (not Authorization: Bearer).
+        # Remove Authorization from the OpenAI client and inject X-API-Key.
         return OpenAICompatibleProvider(
             api_key="placeholder",
             model=kilo_model,
@@ -257,15 +257,15 @@ def get_provider(model_override: Optional[str] = None) -> BaseLLMProvider:
 
     else:
         if not base_url:
-            raise ValueError("Para provedores customizados, configure LLM_BASE_URL no arquivo .env!")
+            raise ValueError("For custom providers, configure LLM_BASE_URL in the .env file!")
         return OpenAICompatibleProvider(api_key=api_key, model=model, base_url=base_url)
 
 
 def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGameRelease:
     """
-    Compara múltiplas postagens candidatas encontradas para a busca do jogo,
-    avaliando títulos, edições, suporte ao idioma preferido (voz > legenda) e região
-    e selecionando a postagem e versão vencedora.
+    Compares multiple candidate posts found for the game search,
+    evaluating titles, editions, preferred language support (voice > subtitles) and region
+    and selecting the winning post and version.
     """
     provider_name = config.LLM_PROVIDER
 
@@ -274,34 +274,34 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
         compact_html = compact_html_for_llm(page["content_html"])
         formatted = format_candidate(idx, page["title"], page["url"], compact_html)
         logger.info(
-            f"Candidato {idx} ({page['url']}): HTML {len(page['content_html'])} caracteres "
-            f"-> compactado {len(compact_html)} -> formatado {len(formatted)}"
+            f"Candidate {idx} ({page['url']}): HTML {len(page['content_html'])} characters "
+            f"-> compacted {len(compact_html)} -> formatted {len(formatted)}"
         )
         formatted_candidates.append(formatted)
 
     candidates_content = "\n".join(formatted_candidates)
-    log_event(f"Postagens candidatas enviadas à LLM:\n\n{candidates_content}", section="candidatos")
+    log_event(f"Candidate posts sent to the LLM:\n\n{candidates_content}", section="candidates")
 
-    # Instruções condicionais para economizar tokens:
-    # - reason_for_choice só é necessário quando há múltiplas versões semelhantes
-    # - reason_for_update_choice só é necessário para updates modificados/customizados
+    # Conditional instructions to save tokens:
+    # - reason_for_choice is only needed when there are multiple similar versions
+    # - reason_for_update_choice is only needed for modified/custom updates
     if len(candidate_pages) > 1:
         choice_instruction = (
-            'IMPORTANTE: Como há MÚLTIPLAS postagens para o mesmo jogo, '
-            'preencha "reason_for_choice" explicando por que esta versão venceu as outras. '
-            'Se houver apenas UMA postagem relevante, deixe "reason_for_choice" como null.'
+            'IMPORTANT: As there are MULTIPLE posts for the same game, '
+            'fill "reason_for_choice" explaining why this version won over the others. '
+            'If there is only ONE relevant post, leave "reason_for_choice" as null.'
         )
     else:
         choice_instruction = (
-            'IMPORTANTE: Como há apenas UMA postagem candidata, '
-            'deixe "reason_for_choice" como null (não há comparação a fazer).'
+            'IMPORTANT: As there is only ONE candidate post, '
+            'leave "reason_for_choice" as null (there is no comparison to make).'
         )
 
     update_instruction = (
-        'IMPORTANTE: Se o update escolhido for uma versão modificada/customizada '
-        '(ex: frame pacing fix, 60fps mod, debug menu), preencha '
-        '"reason_for_update_choice" explicando o motivo. '
-        'Se for o update oficial padrão, deixe "reason_for_update_choice" como null.'
+        'IMPORTANT: If the chosen update is a modified/custom version '
+        '(e.g. frame pacing fix, 60fps mod, debug menu), fill '
+        '"reason_for_update_choice" explaining the reason. '
+        'If it is the standard official update, leave "reason_for_update_choice" as null.'
     )
 
     prompt = PROMPT_TEMPLATE.format(
@@ -315,15 +315,15 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
         update_instruction=update_instruction,
     )
 
-    # Monta a lista de modelos mantendo a ordem e removendo duplicatas.
+    # Builds the list of models keeping order and removing duplicates.
     models_to_try = []
     for model_name in [config.LLM_MODEL] + config.LLM_FALLBACK_MODELS:
         if model_name and model_name not in models_to_try:
             models_to_try.append(model_name)
 
     logger.info(
-        f"Comparando {len(candidate_pages)} postagens com {provider_name} "
-        f"(prompt de {len(prompt)} caracteres). Modelos: {', '.join(models_to_try)}"
+        f"Comparing {len(candidate_pages)} posts with {provider_name} "
+        f"(prompt of {len(prompt)} characters). Models: {', '.join(models_to_try)}"
     )
 
     last_error: Optional[Exception] = None
@@ -334,7 +334,7 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
             actual_model = getattr(provider, "model", model_name)
 
             logger.info(
-                f"Tentativa {attempt}/{len(models_to_try)}: {provider_name}/{actual_model}..."
+                f"Attempt {attempt}/{len(models_to_try)}: {provider_name}/{actual_model}..."
             )
 
             started_at = time.monotonic()
@@ -342,8 +342,8 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
             duration_ms = (time.monotonic() - started_at) * 1000
 
             logger.info(
-                f"Resposta de {actual_model} recebida em {duration_ms:.0f} ms "
-                f"({len(raw_response)} caracteres)."
+                f"Response from {actual_model} received in {duration_ms:.0f} ms "
+                f"({len(raw_response)} characters)."
             )
             log_llm_exchange(provider_name, actual_model, len(prompt), raw_response, duration_ms)
 
@@ -353,10 +353,10 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
 
         except Exception as e:
             last_error = e
-            logger.error(f"Modelo '{model_name}' falhou: {e}")
+            logger.error(f"Model '{model_name}' failed: {e}")
             if attempt < len(models_to_try):
-                logger.warning("Tentando o próximo modelo de fallback...")
+                logger.warning("Trying the next fallback model...")
 
     if last_error is not None:
         raise last_error
-    raise RuntimeError("Nenhum modelo LLM configurado para análise.")
+    raise RuntimeError("No LLM model configured for analysis.")

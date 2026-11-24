@@ -17,17 +17,17 @@ logger = logging.getLogger(__name__)
 
 PROGRESS_REGEX = re.compile(r"\[#[a-f0-9]+\s+([^\s/]+)/([^\s(]+)\((\d+)%\)\s+.*?DL:([^\s]+)(?:\s+ETA:([^\s\]]+))?")
 
-# O aria2c informa o motivo real da recusa numa linha como
+# aria2c reports the real refusal reason on a line like
 # "errorCode=22 The response status is not successful. status=403"
-# (em sistemas em português a mensagem sai como "estado=403").
+# (on Portuguese systems the message comes out as "estado=403").
 STATUS_REGEX = re.compile(r"(?:status|estado)=(\d{3})")
 
-# Status que indicam servidor ocupado/limitando: o link continua bom, só precisa esperar.
+# Statuses indicating busy/rate-limiting server: the link is still good, just needs waiting.
 _TRANSIENT_STATUSES = {429, 502, 503, 504}
-_TRANSIENT_BACKOFF = 15.0  # segundos, multiplicado pelo número da tentativa
-# Hosts cujo gateway responde com um redirect para uma URL assinada do CDN.
+_TRANSIENT_BACKOFF = 15.0  # seconds, multiplied by the attempt number
+# Hosts whose gateway responds with a redirect to a signed CDN URL.
 _GATEWAY_HOSTS = ("akirabox.",)
-_CURL_PROGRESS_INTERVAL = 3.0  # segundos entre notificações de progresso do curl
+_CURL_PROGRESS_INTERVAL = 3.0  # seconds between curl progress notifications
 
 _TOKEN_SEGMENT_REGEX = re.compile(r"^[A-Za-z0-9_.~-]{24,}$")
 _URL_IN_TEXT_REGEX = re.compile(r"https?://[^\s'\"]+")
@@ -45,7 +45,7 @@ _KNOWN_SUFFIXES = {".pkg", ".rar", ".zip", ".7z"}
 
 
 class DownloadError(RuntimeError):
-    """Falha de download com a causa já identificada (ferramenta, código e status HTTP)."""
+    """Download failure with the cause already identified (tool, code, and HTTP status)."""
 
     def __init__(
         self,
@@ -62,7 +62,7 @@ class DownloadError(RuntimeError):
 
 
 def _safe_filename(name: Optional[str]) -> Optional[str]:
-    """Normaliza um nome de arquivo vindo da URL/cabeçalho, sem permitir caminhos."""
+    """Normalizes a filename from URL/header, without allowing paths."""
     if not name:
         return None
     name = Path(unquote(name)).name.strip()
@@ -74,13 +74,13 @@ def _safe_filename(name: Optional[str]) -> Optional[str]:
 
 
 def _filename_from_url(url: str) -> Optional[str]:
-    """Extrai um nome de arquivo útil do path da URL.
+    """Extracts a useful filename from the URL path.
 
-    URLs como ``.../folder/file`` ou ``/archives/25671`` não têm nome de arquivo
-    real; nesses casos retorna None para o chamador gerar um nome temporário.
+    URLs like ``.../folder/file`` or ``/archives/25671`` have no real
+    filename; in those cases returns None so the caller can generate a temporary name.
     """
     name = _safe_filename(Path(unquote(urlparse(url).path)).name)
-    if not name or name.lower() in {"file", "index.html", "download", "arquivo"}:
+    if not name or name.lower() in {"file", "index.html", "download"}:
         return None
     if "." not in name:
         return None
@@ -93,7 +93,7 @@ def _fallback_filename(url: str) -> str:
 
 
 def _referer_for(url: str) -> str:
-    """Referer plausível para os servidores que checam a origem do download."""
+    """Plausible referer for servers that check the download origin."""
     host = urlparse(url).netloc.lower()
     if "akirabox" in host:
         return "https://akirabox.to/"
@@ -103,7 +103,7 @@ def _referer_for(url: str) -> str:
 
 
 def _sniff_suffix(path: Path) -> Optional[str]:
-    """Descobre a extensão real pelo conteúdo (PKG/RAR/7z/ZIP)."""
+    """Discovers the real extension from content (PKG/RAR/7z/ZIP)."""
     try:
         with open(path, "rb") as f:
             head = f.read(16)
@@ -121,7 +121,7 @@ def _sniff_suffix(path: Path) -> Optional[str]:
 
 
 def _ensure_known_suffix(path: Path) -> Path:
-    """Renomeia um download sem extensão para a extensão detectada no conteúdo."""
+    """Renames an extensionless download to the extension detected in content."""
     if path.suffix.lower() in _KNOWN_SUFFIXES:
         return path
     suffix = _sniff_suffix(path)
@@ -132,15 +132,15 @@ def _ensure_known_suffix(path: Path) -> Path:
         if new_path.exists():
             new_path.unlink()
         path.rename(new_path)
-        logger.info(f"Arquivo renomeado para a extensão detectada: {new_path.name}")
+        logger.info(f"File renamed to detected extension: {new_path.name}")
         return new_path
     except OSError as e:
-        logger.warning(f"Não foi possível renomear {path.name}: {e}")
+        logger.warning(f"Could not rename {path.name}: {e}")
         return path
 
 
 def _is_1fichier_share_url(url: str) -> bool:
-    """True apenas para links compartilhados do 1fichier (não para links diretos c-*.1fichier.com)."""
+    """True only for shared 1fichier links (not for direct c-*.1fichier.com links)."""
     host = urlparse(url).netloc.lower()
     if host in {"1fichier.com", "www.1fichier.com"}:
         return True
@@ -148,15 +148,15 @@ def _is_1fichier_share_url(url: str) -> bool:
 
 
 class LinkExpiredError(DownloadError):
-    """O servidor recusou o link também para o curl: ele expirou e precisa ser re-resolvido."""
+    """The server refused the link also for curl: it expired and needs to be re-resolved."""
 
 
 @dataclass(frozen=True)
 class ProbeResult:
-    """Resposta do servidor a uma requisição de teste feita com curl."""
+    """Server response to a test request made with curl."""
 
-    status: int  # 0 = o curl nem chegou a receber uma resposta
-    final_url: str  # URL depois de seguir os redirects
+    status: int  # 0 = curl did not even receive a response
+    final_url: str  # URL after following redirects
     total_size: Optional[int] = None
 
     @property
@@ -165,7 +165,7 @@ class ProbeResult:
 
     @property
     def link_dead(self) -> bool:
-        """Status que significam link expirado ou recusado também para o curl."""
+        """Statuses meaning link expired or refused also for curl."""
         return self.status in (401, 403, 404, 410)
 
 
@@ -175,11 +175,11 @@ async def _probe_with_curl(
     cookies: Optional[dict] = None,
     timeout: int = 45,
 ) -> ProbeResult:
-    """Pergunta ao servidor, só com curl, o que ele responde a este link.
+    """Asks the server, curl only, what it responds to this link.
 
-    O curl aborta o GET assim que recebe os cabeçalhos (--max-filesize 1), então
-    nenhum corpo de arquivo é baixado. Serve para separar "o link morreu" de "o
-    servidor recusa o aria2c" e para descobrir a URL final depois dos redirects.
+    curl aborts the GET as soon as it receives headers (--max-filesize 1), so
+    no file body is downloaded. It serves to separate "the link died" from "the
+    server refuses aria2c" and to discover the final URL after redirects.
     """
     cmd = [
         "curl", "-sS", "-L",
@@ -207,7 +207,7 @@ async def _probe_with_curl(
         )
         stdout, _ = await asyncio.wait_for(process.communicate(), timeout=timeout + 10)
     except (OSError, asyncio.TimeoutError) as e:
-        logger.warning(f"Sonda curl falhou: {e}")
+        logger.warning(f"Curl probe failed: {e}")
         if process is not None and process.returncode is None:
             process.kill()
         return ProbeResult(status=0, final_url=url)
@@ -224,22 +224,22 @@ async def _probe_with_curl(
         return ProbeResult(status=0, final_url=url)
     final_url = parts[2].strip() if len(parts) > 2 and parts[2].strip() else url
 
-    # Com redirects há vários blocos de cabeçalhos; vale o da resposta final.
+    # With redirects there are several header blocks; the final response one counts.
     sizes = _CONTENT_RANGE_REGEX.findall(text) or _CONTENT_LENGTH_REGEX.findall(text)
     total_size = int(sizes[-1]) if sizes and int(sizes[-1]) > 0 else None
     return ProbeResult(status=status, final_url=final_url, total_size=total_size)
 
 
 def mask_url(url: str) -> str:
-    """Esconde tokens da URL (segmentos longos do caminho e a query) para uso em logs.
+    """Hides tokens from the URL (long path segments and the query) for log use.
 
-    Links do Akirabox carregam o token de acesso no caminho; o nome do arquivo
-    (com extensão conhecida) é mantido para o log continuar legível.
+    Akirabox links carry the access token in the path; the filename
+    (with known extension) is kept so the log remains readable.
     """
     try:
         parts = urlsplit(url)
     except ValueError:
-        return "<url inválida>"
+        return "<invalid url>"
     segments = parts.path.split("/")
     masked = []
     for segment in segments:
@@ -250,12 +250,12 @@ def mask_url(url: str) -> str:
 
 
 def _mask_urls_in_text(text: str) -> str:
-    """Aplica mask_url a toda URL que aparecer no texto (ex.: saída do aria2c)."""
+    """Applies mask_url to every URL appearing in the text (e.g. aria2c output)."""
     return _URL_IN_TEXT_REGEX.sub(lambda m: mask_url(m.group(0)), text)
 
 
 def _loggable_cmd(cmd: list[str]) -> str:
-    """Linha de comando sem cookies e com as URLs mascaradas, própria para log."""
+    """Command line without cookies and with masked URLs, suitable for logging."""
     safe = []
     for arg in cmd:
         if arg.startswith("--header=Cookie:"):
@@ -268,10 +268,10 @@ def _loggable_cmd(cmd: list[str]) -> str:
 
 
 def _enforce_expected_size(path: Path, expected: Optional[int]) -> None:
-    """Confere o tamanho final com o que o servidor informou (quando a sonda o obteve).
+    """Checks the final size against what the server reported (when the probe obtained it).
 
-    Um arquivo de tamanho diferente está truncado ou corrompido: é apagado para que
-    a próxima execução não o trate como baixado.
+    A file of a different size is truncated or corrupted: it is deleted so that
+    the next run does not treat it as downloaded.
     """
     if expected is None:
         return
@@ -283,14 +283,14 @@ def _enforce_expected_size(path: Path, expected: Optional[int]) -> None:
     except OSError:
         pass
     raise DownloadError(
-        f"Tamanho final de {path.name} ({actual} bytes) difere do informado pelo "
-        f"servidor ({expected} bytes); o arquivo foi descartado",
+        f"Final size of {path.name} ({actual} bytes) differs from what the server "
+        f"reported ({expected} bytes); the file was discarded",
         tool="aria2c",
     )
 
 
 def format_size(num: float) -> str:
-    """Formata bytes no estilo do aria2c (ex.: 1.5GiB), para o callback de progresso."""
+    """Formats bytes in aria2c style (e.g. 1.5GiB), for the progress callback."""
     for unit in ("B", "KiB", "MiB", "GiB"):
         if abs(num) < 1024:
             return f"{num:.0f}{unit}" if unit == "B" else f"{num:.1f}{unit}"
@@ -308,15 +308,15 @@ def format_eta(seconds: float) -> str:
 
 
 def _aria2_env() -> dict[str, str]:
-    """Ambiente do aria2c com mensagens em inglês, para o status HTTP ser reconhecido."""
+    """aria2c environment with messages in English, so the HTTP status is recognized."""
     return {**os.environ, "LC_ALL": "C", "LANGUAGE": "C"}
 
 
 def _aria2_control_file(output_path: Path) -> Path:
-    """Arquivo .aria2 que o aria2c mantém enquanto o download está incompleto.
+    """.aria2 file that aria2c keeps while the download is incomplete.
 
-    É o sinal confiável de progresso retomável: o arquivo parcial é esparso e já
-    aparece quase do tamanho final, então o tamanho dele não diz nada.
+    It is the reliable signal of resumable progress: the partial file is sparse and
+    already appears almost at final size, so its size says nothing.
     """
     return output_path.with_name(output_path.name + ".aria2")
 
@@ -330,7 +330,7 @@ def _build_aria2c_cmd(
     referer: str,
     cookies: Optional[dict] = None,
 ) -> list[str]:
-    """Monta a linha de comando do aria2c (múltiplas conexões e retomada)."""
+    """Builds the aria2c command line (multiple connections and resume)."""
     cmd = [
         "aria2c",
         "-d", str(target_dir),
@@ -341,29 +341,29 @@ def _build_aria2c_cmd(
         "--summary-interval=2",
         "--console-log-level=notice",
         "--enable-color=false",
-        # Pré-aloca espaço contíguo no disco antes de baixar (falloc).
-        # Em HD mecânico quase cheio, --file-allocation=none escreve aos pedaços
-        # e fragmenta o arquivo, deixando o download muito lento.
+        # Pre-allocates contiguous disk space before downloading (falloc).
+        # On nearly full mechanical HD, --file-allocation=none writes in pieces
+        # and fragments the file, making the download very slow.
         "--file-allocation=falloc",
-        "--disk-cache=256M",  # agrupa escritas em disco (padrão do aria2c é 16M); mais rápido em HD
+        "--disk-cache=256M",  # groups disk writes (aria2c default is 16M); faster on HD
         "--allow-overwrite=true",
         "--auto-file-renaming=false",
-        "--continue=true",  # retoma downloads interrompidos de onde parou
+        "--continue=true",  # resumes interrupted downloads from where it stopped
         "--max-tries=2",
         "--retry-wait=3",
         "--connect-timeout=30",
         "--timeout=60",
         f"--user-agent={USER_AGENT}",
         f"--referer={referer}",
-        # Por padrão o aria2c anuncia "Accept: */*,application/metalink4+xml,..." e
-        # "Want-Digest: SHA-512...", cabeçalhos que nenhum navegador/curl envia e que
-        # servidores atrás de WAF recusam (status 403 -> aria2c sai com código 22).
+        # By default aria2c announces "Accept: */*,application/metalink4+xml,..." and
+        # "Want-Digest: SHA-512...", headers that no browser/curl sends and that
+        # servers behind WAF refuse (status 403 -> aria2c exits with code 22).
         "--header=Accept: */*",
         "--header=Accept-Language: en-US,en;q=0.9",
         "--no-want-digest-header=true",
     ]
-    # Cookies de sessão (ex: Turnstile) são passados como header Cookie
-    # para o aria2c e para o curl fallback.
+    # Session cookies (e.g. Turnstile) are passed as Cookie header
+    # to aria2c and to the curl fallback.
     if cookies:
         cookie_str = "; ".join(f"{k}={v}" for k, v in cookies.items())
         cmd.append(f"--header=Cookie: {cookie_str}")
@@ -385,24 +385,24 @@ async def download_file(
     cookies: Optional[dict] = None,
 ) -> Path:
     """
-    Baixa um arquivo utilizando aria2c (ou curl quando use_curl=True) em múltiplos segmentos.
-    Notifica o progresso através de progress_callback(percent, speed, eta, downloaded, total).
-    Retorna o Path do arquivo baixado.
-    Se cancel_event for fornecido e for setado, o download é interrompido.
-    Cookies de sessão (ex: Akirabox com Turnstile) são enviados como header Cookie
-    para o aria2c e para o curl fallback.
+    Downloads a file using aria2c (or curl when use_curl=True) in multiple segments.
+    Notifies progress through progress_callback(percent, speed, eta, downloaded, total).
+    Returns the Path of the downloaded file.
+    If cancel_event is provided and is set, the download is interrupted.
+    Session cookies (e.g. Akirabox with Turnstile) are sent as Cookie header
+    to aria2c and to the curl fallback.
 
-    Links diretos do Akirabox já resolvidos (com cookies) são baixados com
-    aria2c/curl (múltiplas conexões, retomada automática, sem diálogo de
-    "salvar como). Não há fallback pelo navegador: se o download direto falhar,
-    exceção é levantada para o chamador resolver um link novo.
+    Already resolved Akirabox direct links (with cookies) are downloaded with
+    aria2c/curl (multiple connections, automatic resume, no "save as" dialog).
+    There is no browser fallback: if the direct download fails,
+    an exception is raised for the caller to resolve a new link.
     """
     target_dir = output_dir or DOWNLOAD_DIR
     target_dir.mkdir(parents=True, exist_ok=True)
 
-    # Links compartilhados do 1fichier são entregues ao engine do
-    # 1fichier-dl-cli (resolve + download em um passo). Links diretos
-    # (c-*.1fichier.com) seguem pelo aria2c/curl normal.
+    # Shared 1fichier links are handed to the
+    # 1fichier-dl-cli engine (resolve + download in one step). Direct links
+    # (c-*.1fichier.com) go through normal aria2c/curl.
     if _is_1fichier_share_url(url):
         import fichier_downloader
 
@@ -423,8 +423,8 @@ async def download_file(
             cookies=cookies,
         )
 
-    # Sempre baixa para um nome previsível. O fallback "arquivo mais recente da
-    # pasta" podia confundir um .pkg antigo (ou um HTML "file") com o download atual.
+    # Always downloads to a predictable name. The fallback "most recent file in
+    # folder" could confuse an old .pkg (or an HTML "file") with the current download.
     output_name = (
         _safe_filename(custom_filename)
         or _filename_from_url(url)
@@ -433,7 +433,7 @@ async def download_file(
     output_path = target_dir / output_name
     referer = _referer_for(url)
 
-    # Usa valores do config se não forem sobrescritos
+    # Uses config values if not overridden
     max_conn = connections if connections is not None else ARIA2C_MAX_CONNECTIONS
     max_split = split if split is not None else ARIA2C_SPLIT
 
@@ -442,22 +442,22 @@ async def download_file(
     original_host = urlparse(url).netloc.lower()
     current_url = url
     probed = False
-    expected_size: Optional[int] = None  # tamanho informado pelo servidor (vem da sonda)
+    expected_size: Optional[int] = None  # size reported by the server (comes from the probe)
 
-    # O gateway do Akirabox responde com um redirect para uma URL assinada do CDN. Quando é
-    # o próprio aria2c que segue esse redirect, o CDN devolve 403; a URL assinada obtida
-    # pelo curl funciona no aria2c. Por isso o curl resolve o redirect antes e o aria2c
-    # começa direto no CDN, com 8 conexões, sem gastar uma tentativa e uma espera à toa.
+    # The Akirabox gateway responds with a redirect to a signed CDN URL. When it is
+    # aria2c itself that follows that redirect, the CDN returns 403; the signed URL
+    # obtained by curl works in aria2c. That is why curl resolves the redirect first and
+    # aria2c starts directly on the CDN, with 8 connections, without wasting an attempt and a wait.
     if any(host in original_host for host in _GATEWAY_HOSTS):
         pre = await _probe_with_curl(url, referer, cookies)
         logger.info(
-            f"Pré-resolução com curl: HTTP {pre.status or 'sem resposta'}; "
-            f"URL final: {mask_url(pre.final_url)}"
+            f"Pre-resolution with curl: HTTP {pre.status or 'no response'}; "
+            f"final URL: {mask_url(pre.final_url)}"
         )
         if pre.link_dead:
             raise LinkExpiredError(
-                f"Link recusado também pelo curl (HTTP {pre.status}); "
-                f"é preciso gerar um novo link",
+                f"Link refused also by curl (HTTP {pre.status}); "
+                f"a new link needs to be generated",
                 tool="curl",
                 http_status=pre.status,
             )
@@ -471,18 +471,18 @@ async def download_file(
         attempt += 1
         if attempt > 1:
             logger.warning(
-                f"Tentativa {attempt}/{max_attempts} para {mask_url(url)} (erro anterior: {last_error})"
+                f"Attempt {attempt}/{max_attempts} for {mask_url(url)} (previous error: {last_error})"
             )
             await asyncio.sleep(retry_delay)
 
-        # Os cookies de sessão valem só para o host original (não vão para um CDN).
+        # Session cookies are valid only for the original host (they do not go to a CDN).
         same_host = urlparse(current_url).netloc.lower() == original_host
         cmd = _build_aria2c_cmd(
             current_url, target_dir, output_name, max_conn, max_split, referer,
             cookies if same_host else None,
         )
-        logger.info(f"Iniciando download aria2c (tentativa {attempt}) no diretório: {target_dir}")
-        logger.info(f"Comando aria2c: {_loggable_cmd(cmd)}")
+        logger.info(f"Starting aria2c download (attempt {attempt}) in directory: {target_dir}")
+        logger.info(f"aria2c command: {_loggable_cmd(cmd)}")
         process = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
@@ -495,9 +495,9 @@ async def download_file(
         error_lines: deque[str] = deque(maxlen=6)
 
         while True:
-            # Verifica se o cancelamento foi solicitado
+            # Checks whether cancellation was requested
             if cancel_event is not None and cancel_event.is_set():
-                logger.warning(f"Cancelamento detectado para download de {mask_url(url)}")
+                logger.warning(f"Cancellation detected for download of {mask_url(url)}")
                 try:
                     process.kill()
                 except Exception:
@@ -513,7 +513,7 @@ async def download_file(
                         await process.wait()
                     except Exception:
                         pass
-                raise asyncio.CancelledError("Download cancelado pelo usuário")
+                raise asyncio.CancelledError("Download canceled by the user")
 
             try:
                 line = await asyncio.wait_for(process.stdout.readline(), timeout=1.0)
@@ -527,18 +527,18 @@ async def download_file(
             if not line_str:
                 continue
 
-            # Apenas diagnóstico; o caminho final é o output_path que definimos com -o.
-            if "[NOTICE] Download completo:" in line_str or "[NOTICE] Download complete:" in line_str:
+            # Only diagnostics; the final path is output_path defined with -o.
+            if "[NOTICE] Download complete:" in line_str:
                 logger.info(f"aria2c: {line_str}")
 
-            # Guarda o motivo real de uma eventual falha (status HTTP e linhas de erro).
+            # Keeps the real reason of an eventual failure (HTTP status and error lines).
             status_match = STATUS_REGEX.search(line_str)
             if status_match:
                 http_status = int(status_match.group(1))
             if "[ERROR]" in line_str or "errorCode=" in line_str:
                 error_lines.append(line_str)
 
-            # Parse de progresso
+            # Progress parsing
             match = PROGRESS_REGEX.search(line_str)
             if match:
                 downloaded = match.group(1)
@@ -548,7 +548,7 @@ async def download_file(
                 eta = match.group(5) or "--"
 
                 current_time = time.monotonic()
-                # Throttle para não bombardear o Telegram (a cada 3 segundos ou quando 100%)
+                # Throttle to not bombard Telegram (every 3 seconds or at 100%)
                 if progress_callback and (current_time - last_update_time >= 3.0 or percent == 100):
                     last_update_time = current_time
                     try:
@@ -556,7 +556,7 @@ async def download_file(
                         if asyncio.iscoroutine(cb_res):
                             await cb_res
                     except Exception as e:
-                        logger.warning(f"Erro no callback de progresso: {e}")
+                        logger.warning(f"Error in progress callback: {e}")
 
         await process.wait()
 
@@ -564,18 +564,18 @@ async def download_file(
             _enforce_expected_size(output_path, expected_size)
             output_path = _ensure_known_suffix(output_path)
             logger.info(
-                f"Download concluído e validado: {output_path.name} "
+                f"Download completed and validated: {output_path.name} "
                 f"({output_path.stat().st_size / (2**20):.1f} MB)"
             )
             return output_path
 
         if process.returncode == 0:
-            # aria2c retornou sucesso, mas o conteúdo é uma página de erro/espera.
+            # aria2c returned success, but the content is an error/wait page.
             last_error = RuntimeError(
-                f"Arquivo baixado parece inválido (não é um pacote/arquivo real): {output_path.name}"
+                f"Downloaded file appears invalid (not a real package/file): {output_path.name}"
             )
             logger.warning(
-                f"Download falhou (tentativa {attempt}): arquivo inválido para {mask_url(url)}"
+                f"Download failed (attempt {attempt}): invalid file for {mask_url(url)}"
             )
             try:
                 if output_path.exists():
@@ -584,77 +584,77 @@ async def download_file(
                 pass
             continue
 
-        # Código 22 = o servidor respondeu com status HTTP não bem-sucedido
-        # (403, 404, 429, 5xx...); o status real vem na saída do aria2c.
+        # Code 22 = the server responded with an unsuccessful HTTP status
+        # (403, 404, 429, 5xx...); the real status comes from aria2c output.
         status_txt = f" (HTTP {http_status})" if http_status else ""
         last_error = DownloadError(
-            f"O aria2c finalizou com código de erro {process.returncode}{status_txt}",
+            f"aria2c finished with error code {process.returncode}{status_txt}",
             tool="aria2c",
             exit_code=process.returncode,
             http_status=http_status,
         )
         logger.warning(
-            f"Download falhou (tentativa {attempt}): código {process.returncode}"
-            f"{status_txt} para {mask_url(url)}"
+            f"Download failed (attempt {attempt}): code {process.returncode}"
+            f"{status_txt} for {mask_url(url)}"
         )
         for error_line in error_lines:
             logger.warning(f"aria2c: {_mask_urls_in_text(error_line)}")
 
-        # Há progresso retomável: o problema não é o primeiro contato com o servidor.
-        # Se o servidor passou a recusar (token expirado no meio do download), um link
-        # novo continua de onde parou, pois o nome do arquivo é o mesmo; senão repete.
+        # There is resumable progress: the problem is not the first contact with the server.
+        # If the server started refusing (token expired mid-download), a new
+        # link continues from where it left off, since the filename is the same; otherwise it retries.
         if _aria2_control_file(output_path).exists():
             if http_status in (401, 403, 404, 410):
                 raise LinkExpiredError(
-                    f"Link expirou durante o download (HTTP {http_status}); "
-                    f"um novo link retoma de onde parou",
+                    f"Link expired during download (HTTP {http_status}); "
+                    f"a new link resumes from where it left off",
                     tool="aria2c",
                     exit_code=process.returncode,
                     http_status=http_status,
                 )
             continue
 
-        # Servidor ocupado ou limitando a taxa: espera e repete o mesmo link.
+        # Busy or rate-limiting server: wait and repeat the same link.
         if http_status in _TRANSIENT_STATUSES:
             wait = _TRANSIENT_BACKOFF * attempt
-            logger.warning(f"HTTP {http_status}: servidor ocupado; aguardando {wait:.0f}s para repetir o mesmo link")
+            logger.warning(f"HTTP {http_status}: busy server; waiting {wait:.0f}s to repeat the same link")
             await asyncio.sleep(wait)
             continue
 
-        # Primeira falha: pergunta ao servidor, com curl, o que ele responde a este link.
-        # Isso separa "o link morreu" de "o servidor recusa o aria2c" (o link funciona
-        # para o curl) e revela a URL final depois dos redirects.
+        # First failure: asks the server, with curl, what it responds to this link.
+        # This separates "the link died" from "the server refuses aria2c" (the link works
+        # for curl) and reveals the final URL after redirects.
         if not probed:
             probed = True
             probe = await _probe_with_curl(url, referer, cookies)
             logger.info(
-                f"Sonda curl: HTTP {probe.status or 'sem resposta'}; "
-                f"URL final: {mask_url(probe.final_url)}"
+                f"Curl probe: HTTP {probe.status or 'no response'}; "
+                f"final URL: {mask_url(probe.final_url)}"
             )
             expected_size = probe.total_size
             if probe.link_dead:
                 raise LinkExpiredError(
-                    f"Link recusado também pelo curl (HTTP {probe.status}); "
-                    f"é preciso gerar um novo link",
+                    f"Link refused also by curl (HTTP {probe.status}); "
+                    f"a new link needs to be generated",
                     tool="curl",
                     http_status=probe.status,
                 )
             if probe.ok and probe.final_url != current_url:
-                logger.info("O curl chegou ao arquivo; repetindo o aria2c na URL final dos redirects.")
+                logger.info("curl reached the file; retrying aria2c on the final redirect URL.")
                 current_url = probe.final_url
-                max_attempts += 1  # trocar de URL não gasta uma tentativa
+                max_attempts += 1  # changing URL does not spend an attempt
                 continue
             break
 
-    # Último recurso: curl (1 conexão, com retomada). Só chega aqui quando a sonda mostrou
-    # que o link funciona para o curl mas não para o aria2c (ou o servidor seguiu ocupado).
-    # Se o aria2c deixou progresso (.aria2), o curl não pode continuar em cima do arquivo
-    # esparso dele: o erro sobe e a próxima execução retoma com o aria2c.
+    # Last resort: curl (1 connection, with resume). Only gets here when the probe showed
+    # that the link works for curl but not for aria2c (or the server stayed busy).
+    # If aria2c left progress (.aria2), curl cannot continue on top of its
+    # sparse file: the error bubbles up and the next run resumes with aria2c.
     if _aria2_control_file(output_path).exists():
         raise last_error if last_error is not None else DownloadError(
-            f"Download incompleto de {output_path.name}; retome com o aria2c"
+            f"Incomplete download of {output_path.name}; resume with aria2c"
         )
-    logger.warning(f"aria2c não conseguiu baixar {output_name}; tentando curl (1 conexão, com retomada)...")
+    logger.warning(f"aria2c could not download {output_name}; trying curl (1 connection, with resume)...")
     try:
         return await _download_with_curl(
             url=url,
@@ -666,11 +666,11 @@ async def download_file(
             progress_callback=progress_callback,
         )
     except Exception as curl_error:
-        logger.error(f"Curl fallback também falhou: {curl_error}")
+        logger.error(f"Curl fallback also failed: {curl_error}")
         if last_error is not None:
             raise last_error from curl_error
         raise DownloadError(
-            f"Download não conseguiu produzir um arquivo válido para {mask_url(url)}", tool="curl"
+            f"Download could not produce a valid file for {mask_url(url)}", tool="curl"
         ) from curl_error
 
 
@@ -684,9 +684,9 @@ async def _download_with_curl(
     progress_callback: Optional[Callable[..., asyncio.Future | None]] = None,
 ) -> Path:
     """
-    Baixa um arquivo utilizando curl como fallback quando o aria2c falha.
-    O curl consegue baixar do Akirabox mesmo quando o aria2c recebe 403.
-    Cookies de sessão (ex: Turnstile) são passados via --cookie quando fornecidos.
+    Downloads a file using curl as fallback when aria2c fails.
+    curl can download from Akirabox even when aria2c gets 403.
+    Session cookies (e.g. Turnstile) are passed via --cookie when provided.
     """
     target_dir = output_dir or DOWNLOAD_DIR
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -700,28 +700,28 @@ async def _download_with_curl(
 
     cmd = [
         "curl",
-        "-sS",  # sem o medidor de progresso (usa \r e estoura o readline); erros continuam
-        "-L",  # segue redirects
-        "--fail",  # não salva página de erro HTTP (404/403) como se fosse o arquivo
+        "-sS",  # without the progress meter (uses \r and bursts readline); errors continue
+        "-L",  # follows redirects
+        "--fail",  # does not save HTTP error page (404/403) as if it were the file
         "--connect-timeout", "30",
-        "--max-time", "86400",  # 24h máximo
+        "--max-time", "86400",  # 24h max
         "--retry", "3",
         "--retry-delay", "10",
         "-A", USER_AGENT,
         "-e", _referer_for(url),
     ]
-    # Passa cookies de sessão (ex: Turnstile) para o curl.
+    # Passes session cookies (e.g. Turnstile) to curl.
     if cookies:
         cookie_str = "; ".join(f"{k}={v}" for k, v in cookies.items())
         cmd.extend(["--cookie", cookie_str])
     cmd.extend(["-o", str(output_path)])
-    # -C - só faz sentido quando já existe um arquivo parcial para continuar.
+    # -C - only makes sense when a partial file already exists to continue.
     if output_path.exists() and output_path.stat().st_size > 0:
         cmd.extend(["-C", "-"])
     cmd.append(url)
 
-    logger.info(f"Iniciando download curl (fallback) no diretório: {target_dir}")
-    logger.info(f"Comando curl: {' '.join(cmd[:6])} ... {mask_url(url)}")
+    logger.info(f"Starting curl download (fallback) in directory: {target_dir}")
+    logger.info(f"Curl command: {' '.join(cmd[:6])} ... {mask_url(url)}")
 
     process = await asyncio.create_subprocess_exec(
         *cmd,
@@ -729,7 +729,7 @@ async def _download_with_curl(
         stderr=asyncio.subprocess.STDOUT
     )
 
-    # O curl não imprime progresso legível: mede-se pelo tamanho do arquivo no disco.
+    # curl does not print readable progress: it is measured by the file size on disk.
     last_report = time.monotonic()
     last_size = output_path.stat().st_size if output_path.exists() else 0
 
@@ -750,10 +750,10 @@ async def _download_with_curl(
                 if asyncio.iscoroutine(cb_res):
                     await cb_res
             except Exception as e:
-                logger.warning(f"Erro no callback de progresso: {e}")
+                logger.warning(f"Error in progress callback: {e}")
 
         if cancel_event is not None and cancel_event.is_set():
-            logger.warning(f"Cancelamento detectado para download curl de {mask_url(url)}")
+            logger.warning(f"Cancellation detected for curl download of {mask_url(url)}")
             try:
                 process.kill()
             except Exception:
@@ -769,7 +769,7 @@ async def _download_with_curl(
                     await process.wait()
                 except Exception:
                     pass
-            raise asyncio.CancelledError("Download cancelado pelo usuário")
+            raise asyncio.CancelledError("Download canceled by the user")
 
         try:
             line = await asyncio.wait_for(process.stdout.readline(), timeout=1.0)
@@ -788,12 +788,12 @@ async def _download_with_curl(
     await process.wait()
 
     if process.returncode != 0:
-        raise RuntimeError(f"O curl finalizou com código de erro {process.returncode}")
+        raise RuntimeError(f"curl finished with error code {process.returncode}")
 
     if output_path.exists() and _is_valid_downloaded_file(output_path):
         _enforce_expected_size(output_path, expected_size)
         output_path = _ensure_known_suffix(output_path)
-        logger.info(f"Download curl concluído e validado: {output_path.name} ({output_path.stat().st_size / (2**20):.1f} MB)")
+        logger.info(f"curl download completed and validated: {output_path.name} ({output_path.stat().st_size / (2**20):.1f} MB)")
         return output_path
 
     try:
@@ -801,23 +801,23 @@ async def _download_with_curl(
             output_path.unlink()
     except Exception:
         pass
-    raise RuntimeError(f"Download curl não produziu um arquivo válido para {mask_url(url)}")
+    raise RuntimeError(f"curl download did not produce a valid file for {mask_url(url)}")
 
 
 def _is_valid_downloaded_file(path: Path) -> bool:
     """
-    Verifica se o arquivo baixado parece ser um pacote válido (não é HTML de
-    página de espera/captcha, como o 1fichier/akirabox costumam retornar).
+    Checks whether the downloaded file appears to be a valid package (not HTML from a
+    wait/captcha page, as 1fichier/akirabox often return).
     """
     try:
         if not path.exists() or path.stat().st_size == 0:
             return False
 
-        # Arquivos muito pequenos (menos de 1 KB) suspeitos
+        # Files too small (less than 1 KB) are suspicious
         if path.stat().st_size < 1024:
             return False
 
-        # Lê bytes suficientes para comparar com "<!DOCTYPE" (9 bytes) e afins.
+        # Reads enough bytes to compare with "<!DOCTYPE" (9 bytes) and the like.
         with open(path, "rb") as f:
             header = f.read(512)
         probe = header.lstrip().lower()
@@ -827,7 +827,7 @@ def _is_valid_downloaded_file(path: Path) -> bool:
         )):
             return False
 
-        # Extensão suspeita
+        # Suspicious extension
         if path.suffix.lower() in (".html", ".htm"):
             return False
 

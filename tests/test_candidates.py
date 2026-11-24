@@ -1,4 +1,4 @@
-"""Testes da formatação das postagens candidatas, com trechos reais do site (fixture)."""
+"""Formatting tests for candidate posts, with real excerpts from the site (fixture)."""
 import re
 import sys
 import unittest
@@ -24,9 +24,9 @@ def fmt(n: int) -> str:
 class FormatCandidateTests(unittest.TestCase):
     def test_usa_o_nome_do_jogo_da_ficha_em_vez_do_titulo_generico(self):
         text = fmt(1)
-        self.assertIn("=== CANDIDATO 1: Marvel’s Spider-Man Miles Morales ===", text)
+        self.assertIn("=== CANDIDATE 1: Marvel’s Spider-Man Miles Morales ===", text)
         self.assertNotIn("Jogo PS4", text)
-        self.assertIn("Ficha: idiomas Multi | ano 2020 | gênero Action", text)
+        self.assertIn("Info: languages Multi | year 2020 | genre Action", text)
 
     def test_agrupa_por_versao_e_funde_cabecalhos_repetidos(self):
         text = fmt(2)
@@ -48,10 +48,10 @@ class FormatCandidateTests(unittest.TestCase):
 
     def test_mantem_rotulos_das_senhas_e_marca_pastas(self):
         text = fmt(2)
-        self.assertIn("Senha unlock: downloadgameps3.com", text)
-        self.assertIn("Senha unrar: Karoosh", text)
-        self.assertIn("[1fichier (pasta)] https://1fichier.com/dir/", text)
-        self.assertIn("[Akirabox (pasta)] https://akirabox.com/l76mZjQomanY/folder", text)
+        self.assertIn("Password unlock: downloadgameps3.com", text)
+        self.assertIn("Password unrar: Karoosh", text)
+        self.assertIn("[1fichier (folder)] https://1fichier.com/dir/", text)
+        self.assertIn("[Akirabox (folder)] https://akirabox.com/l76mZjQomanY/folder", text)
 
     def test_reduz_o_tamanho_sem_perder_nenhum_link_direto(self):
         for n, (url, body) in load().items():
@@ -61,9 +61,9 @@ class FormatCandidateTests(unittest.TestCase):
                 self.assertIn(re.sub(r"[&?]af=\d+", "", link), text)
 
     def test_sem_estrutura_reconhecivel_devolve_o_texto_original(self):
-        text = candidates.format_candidate(1, "Jogo X", "https://x.test/", "Apenas um parágrafo solto.")
-        self.assertIn("=== CANDIDATO 1: Jogo X ===", text)
-        self.assertIn("Apenas um parágrafo solto.", text)
+        text = candidates.format_candidate(1, "Game X", "https://x.test/", "Just a loose paragraph.")
+        self.assertIn("=== CANDIDATE 1: Game X ===", text)
+        self.assertIn("Just a loose paragraph.", text)
 
 
 if __name__ == "__main__":

@@ -1,10 +1,10 @@
-"""Resolucao de encurtadores de link (FastForward logic ported to Python).
+"""Link shortener resolution (FastForward logic ported to Python).
 
-Implementa a logica do FastForward (https://github.com/FastForwardTeam/FastForward)
-para resolver automaticamente encurtadores de link no HTML obtido via HTTP direto.
+Implements FastForward (https://github.com/FastForwardTeam/FastForward)
+logic to automatically resolve link shorteners in HTML obtained via direct HTTP.
 
-Nao depende de navegador ou extensao - apenas analisa o HTML e extrai o link real
-usando as mesmas regras de bypass do FastForward.
+Does not depend on a browser or extension - just parses the HTML and extracts the real link
+using the same FastForward bypass rules.
 """
 
 import base64
@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 def _is_good_link(link: str, current_url: str = "") -> bool:
-    """Verifica se um link e valido e nao e um link interno/privado."""
+    """Checks if a link is valid and not an internal/private link."""
     if not link or not isinstance(link, str):
         return False
     link = link.strip()
@@ -45,10 +45,10 @@ def _is_good_link(link: str, current_url: str = "") -> bool:
 
 
 def _b64_decode(s: str) -> Optional[str]:
-    """Decodifica uma string base64, adicionando padding se necessario."""
+    """Decodes a base64 string, adding padding if necessary."""
     try:
         s = s.strip()
-        # Adiciona padding se necessario
+        # Adds padding if necessary
         missing = len(s) % 4
         if missing:
             s += "=" * (4 - missing)
@@ -58,7 +58,7 @@ def _b64_decode(s: str) -> Optional[str]:
 
 
 def _b64_decode_mod(s: str) -> Optional[str]:
-    """Decodifica base64 com substituicoes de caracteres (como o FastForward faz)."""
+    """Decodes base64 with character substitutions (like FastForward does)."""
     try:
         s = s.replace("%2D", "-").replace("%5F", "_").replace("%2E", ".").replace("%21", "!").replace("%7E", "~")
         s = s.replace("%2A", "*").replace("%27", "'").replace("%28", "(").replace("%29", ")")
@@ -68,14 +68,14 @@ def _b64_decode_mod(s: str) -> Optional[str]:
 
 
 def resolve_shortlink(html: str, current_url: str) -> Optional[str]:
-    """Tenta resolver um encurtador de link no HTML.
+    """Attempts to resolve a link shortener in the HTML.
 
     Args:
-        html: O HTML da pagina do encurtador.
-        current_url: A URL atual da pagina.
+        html: The HTML of the shortener page.
+        current_url: The current page URL.
 
     Returns:
-        A URL direta resolvida, ou None se nao conseguiu resolver.
+        The resolved direct URL, or None if it could not be resolved.
     """
     if not html:
         return None
@@ -89,7 +89,7 @@ def resolve_shortlink(html: str, current_url: str) -> Optional[str]:
     query = parsed.query
 
     # =========================================================================
-    # 1. Verificar regras baseadas em hostname (domainBypass do FastForward)
+    # 1. Check hostname-based rules (FastForward domainBypass)
     # =========================================================================
 
     result = _try_domain_bypasses(html, current_url, hostname, path, query)
@@ -97,7 +97,7 @@ def resolve_shortlink(html: str, current_url: str) -> Optional[str]:
         return result
 
     # =========================================================================
-    # 2. Verificar regras baseadas em href (hrefBypass do FastForward)
+    # 2. Check href-based rules (FastForward hrefBypass)
     # =========================================================================
 
     result = _try_href_bypasses(html, current_url, hostname, path, query)
@@ -105,7 +105,7 @@ def resolve_shortlink(html: str, current_url: str) -> Optional[str]:
         return result
 
     # =========================================================================
-    # 3. Regras gerais que funcionam para qualquer encurtador
+    # 3. General rules that work for any shortener
     # =========================================================================
 
     result = _try_generic_bypasses(html, current_url, hostname, path, query)
@@ -116,11 +116,11 @@ def resolve_shortlink(html: str, current_url: str) -> Optional[str]:
 
 
 def _try_domain_bypasses(html: str, current_url: str, hostname: str, path: str, query: str) -> Optional[str]:
-    """Tenta regras de bypass baseadas em dominio (equivalente a domainBypass)."""
+    """Attempts domain-based bypass rules (equivalent to domainBypass)."""
 
     # adf.ly ysmm decoding
     if hostname in ("adf.ly",) or "adf.ly" in hostname:
-        # ysmm decoding (simplificado)
+        # ysmm decoding (simplified)
         ysmm_match = re.search(r"""ysmm\s*=\s*["']\s*([^"']+)\s*["']""", html)
         if ysmm_match:
             ysmm = ysmm_match.group(1)
@@ -192,7 +192,7 @@ def _try_domain_bypasses(html: str, current_url: str, hostname: str, path: str, 
     if "sh.st" in hostname or "ceesty.com" in hostname or "corneey.com" in hostname:
         block_match = re.search(r"""data-translate=["']block_headline["']""", html)
         if block_match:
-            # Troca hostname para ceesty.com (que nao tem bloqueio)
+            # Swaps hostname to ceesty.com (which has no blocking)
             new_hostname = "ceesty.com"
             new_url = current_url.replace(hostname, new_hostname)
             if _is_good_link(new_url, current_url):
@@ -202,7 +202,7 @@ def _try_domain_bypasses(html: str, current_url: str, hostname: str, path: str, 
     if "sorasubmit" in html:
         submit_match = re.search(r"""<button[^>]+class=["']sorasubmit["']""", html)
         if submit_match:
-            # Form submission - procurar form#landing
+            # Form submission - look for form#landing
             form_match = re.search(r"""<form[^>]+id=["']landing["'][^>]+action=["']([^"']+)["']""", html)
             if form_match:
                 action = form_match.group(1)
@@ -243,11 +243,11 @@ def _try_domain_bypasses(html: str, current_url: str, hostname: str, path: str, 
     url_param = parse_qs(query).get("url")
     if url_param:
         link = url_param[0]
-        # Tentar decodificar como base64
+        # Try decoding as base64
         decoded = _b64_decode_mod(link)
         if decoded and _is_good_link(decoded, current_url):
             return decoded
-        # Ou usar diretamente se for http
+        # Or use directly if http
         if _is_good_link(link, current_url):
             return link
 
@@ -276,25 +276,25 @@ def _try_domain_bypasses(html: str, current_url: str, hostname: str, path: str, 
 
 
 def _try_href_bypasses(html: str, current_url: str, hostname: str, path: str, query: str) -> Optional[str]:
-    """Tenta regras de bypass baseadas em href (equivalente a hrefBypass)."""
+    """Attempts href-based bypass rules (equivalent to hrefBypass)."""
 
     # linkvertise safe_in
     if "linkvertise" in hostname:
-        # Procurar links de download direto no HTML
+        # Look for direct download links in HTML
         dl_links = re.findall(r"""href=["']([^"']*download[^"']*)["']""", html, re.I)
         for link in dl_links:
             absolute = urljoin(current_url, link)
             if _is_good_link(absolute, current_url) and "linkvertise" not in absolute:
                 return absolute
 
-    # Generic: procurar por links que pareçam ser de download direto
-    # (links que não apontam para o próprio domínio do encurtador)
+    # Generic: look for links that appear to be direct download
+    # (links that do not point to the shortener's own domain)
     all_links = re.findall(r"""<a[^>]+href=["']([^"']+)["']""", html)
     for link in all_links:
         absolute = urljoin(current_url, link)
         link_hostname = urlparse(absolute).hostname or ""
         if link_hostname != hostname and _is_good_link(absolute, current_url):
-            # Evitar links comuns de navegacao/anuncio
+            # Avoid common navigation/ad links
             skip_keywords = ["login", "register", "signup", "contact", "about", "privacy", "terms", "ad", "ads"]
             if not any(kw in absolute.lower() for kw in skip_keywords):
                 return absolute
@@ -303,7 +303,7 @@ def _try_href_bypasses(html: str, current_url: str, hostname: str, path: str, qu
 
 
 def _try_generic_bypasses(html: str, current_url: str, hostname: str, path: str, query: str) -> Optional[str]:
-    """Tenta regras genericas que funcionam para qualquer encurtador."""
+    """Attempts generic rules that work for any shortener."""
 
     # Meta refresh
     meta_match = re.search(r"""<meta[^>]+http-equiv=["']refresh["'][^>]+content=["'][^"]*;url=([^"']+)["']""", html, re.I)
@@ -313,7 +313,7 @@ def _try_generic_bypasses(html: str, current_url: str, hostname: str, path: str,
         if _is_good_link(absolute, current_url):
             return absolute
 
-    # Meta refresh alternativo
+    # Alternative meta refresh
     meta_match2 = re.search(r"""<meta[^>]+content=["'][^"]*;url=([^"']+)["'][^>]+http-equiv=["']refresh["']""", html, re.I)
     if meta_match2:
         link = meta_match2.group(1)
@@ -381,7 +381,7 @@ def _try_generic_bypasses(html: str, current_url: str, hostname: str, path: str,
 
 
 def _decode_ysmm(ysmm: str) -> Optional[str]:
-    """Decodifica o parametro ysmm do adf.ly."""
+    """Decodes the adf.ly ysmm parameter."""
     try:
         a = ""
         x = ""
@@ -404,9 +404,9 @@ def _decode_ysmm(ysmm: str) -> Optional[str]:
                             break
         r = "".join(a)
         r = base64.b64decode(r).decode("utf-8")
-        # Remove prefixo e sufixo (16 bytes cada)
-        r = r[len(r) - (len(r) - 16):]  # Isso fica vazio, correcao:
-        # Na verdade: r = r[16:-16] (remove 16 do inicio e 16 do fim)
+        # Remove prefix and suffix (16 bytes each)
+        r = r[len(r) - (len(r) - 16):]  # This would be empty, correction:
+        # Actually: r = r[16:-16] (remove 16 from the start and 16 from the end)
         if len(r) > 32:
             r = r[16:-16]
         return r if _is_good_link(r, "") else None

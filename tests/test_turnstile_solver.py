@@ -15,7 +15,7 @@ def run(coro):
 
 
 class FakePage:
-    """Página falsa: o link aparece depois de ``appear_after`` leituras do DOM."""
+    """Fake page: the link appears after ``appear_after`` DOM reads."""
 
     def __init__(self, appear_after=None, token_ready=False, iframe_box=None):
         self.appear_after = appear_after
@@ -70,7 +70,7 @@ class WaitForLinkTest(unittest.TestCase):
         page = FakePage(appear_after=2, token_ready=True)
         solver = _PatchrightSolver(timeout=5)
         self.assertEqual(run(solver._wait_for_link(page)), "https://akirabox.to/download/abc")
-        self.assertEqual(page.clicks, [])  # token pronto: não precisa clicar
+        self.assertEqual(page.clicks, [])  # token ready: no need to click
 
     def test_clica_na_caixa_quando_o_widget_nao_se_resolve(self):
         page = FakePage(appear_after=3, iframe_box={"x": 100, "y": 200, "width": 300, "height": 65})
@@ -101,14 +101,14 @@ class WaitForLinkTest(unittest.TestCase):
 
 class LaunchTest(unittest.TestCase):
     def _playwright(self, falhas):
-        """Playwright falso: lança erro para os canais em ``falhas``."""
+        """Fake Playwright: raises an error for the channels in ``failures``."""
         chamadas = []
 
         class Chromium:
             async def launch_persistent_context(self, channel=None, **options):
                 chamadas.append((channel, options))
                 if channel in falhas:
-                    raise RuntimeError(f"{channel} não instalado")
+                    raise RuntimeError(f"{channel} not installed")
                 return "contexto"
 
         class Playwright:

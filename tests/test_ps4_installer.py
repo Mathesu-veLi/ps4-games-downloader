@@ -94,12 +94,12 @@ class SendPkgTest(unittest.TestCase):
 
     def test_instalador_nao_configurado(self):
         with mock.patch.object(config, "DIRECT_PACKAGE_INSTALLER_PATH", None):
-            with self.assertRaisesRegex(FileNotFoundError, "não está configurado"):
+            with self.assertRaisesRegex(FileNotFoundError, "is not configured"):
                 self.send()
 
     def test_instalador_inexistente(self):
         with mock.patch.object(config, "DIRECT_PACKAGE_INSTALLER_PATH", self.dir / "nada"):
-            with self.assertRaisesRegex(FileNotFoundError, "não encontrado"):
+            with self.assertRaisesRegex(FileNotFoundError, "not found"):
                 self.send()
 
     def test_pkg_invalido_nao_chega_a_executar_o_instalador(self):

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Inicia o bot do PS4 Games Downloader em segundo plano.
-# Uso: ./start_bot.sh
+# Starts the PS4 Games Downloader bot in the background.
+# Usage: ./start_bot.sh
 
 set -euo pipefail
 
@@ -9,47 +9,47 @@ VENV="$PROJECT_DIR/.venv"
 LOG_FILE="$PROJECT_DIR/bot.log"
 PID_FILE="$PROJECT_DIR/bot.pid"
 
-# Verifica se já está rodando
+# Checks if it is already running
 if [[ -f "$PID_FILE" ]]; then
     OLD_PID="$(cat "$PID_FILE")"
     if kill -0 "$OLD_PID" 2>/dev/null && ps -p "$OLD_PID" -o cmd= | grep -q "main.py"; then
-        echo "⚠️  O bot já está rodando com PID $OLD_PID."
-        echo "   Para parar, use: ./stop_bot.sh"
+        echo "⚠️  The bot is already running with PID $OLD_PID."
+        echo "   To stop, use: ./stop_bot.sh"
         exit 0
     fi
 fi
 
-# Verifica se o ambiente virtual existe
+# Checks if the virtual environment exists
 if [[ ! -x "$VENV/bin/python" ]]; then
-    echo "❌ Ambiente virtual não encontrado em $VENV"
-    echo "   Crie com: python3 -m venv .venv && source .venv/bin/activate && pip install -e ."
+    echo "❌ Virtual environment not found in $VENV"
+    echo "   Create with: python3 -m venv .venv && source .venv/bin/activate && pip install -e ."
     exit 1
 fi
 
-# Verifica se o .env existe
+# Checks if .env exists
 if [[ ! -f "$PROJECT_DIR/.env" ]]; then
-    echo "❌ Arquivo .env não encontrado."
-    echo "   Copie e configure: cp .env.example .env"
+    echo "❌ .env file not found."
+    echo "   Copy and configure: cp .env.example .env"
     exit 1
 fi
 
-echo "🚀 Iniciando o bot do PS4 Games Downloader..."
+echo "🚀 Starting the PS4 Games Downloader bot..."
 cd "$PROJECT_DIR"
 source "$VENV/bin/activate"
 
-# Inicia em segundo plano com nohup
+# Starts in the background with nohup
 nohup python main.py --bot > "$LOG_FILE" 2>&1 &
 BOT_PID=$!
 echo "$BOT_PID" > "$PID_FILE"
 
-# Aguarda um pouco para confirmar que iniciou
+# Waits a bit to confirm it started
 sleep 3
 if kill -0 "$BOT_PID" 2>/dev/null; then
-    echo "✅ Bot iniciado com PID $BOT_PID"
+    echo "✅ Bot started with PID $BOT_PID"
     echo "   Log: $LOG_FILE"
-    echo "   Para parar: ./stop_bot.sh"
+    echo "   To stop: ./stop_bot.sh"
 else
-    echo "❌ Falha ao iniciar o bot. Verifique o log:"
+    echo "❌ Failed to start the bot. Check the log:"
     echo "   tail -50 $LOG_FILE"
     rm -f "$PID_FILE"
     exit 1

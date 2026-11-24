@@ -1,17 +1,17 @@
-"""Resolve o Cloudflare Turnstile do Akirabox com um Chrome real, sem navegador aberto.
+"""Resolves the Akirabox Cloudflare Turnstile with a real Chrome, without an open browser.
 
-Substitui o Kitsune. O patchright (fork do Playwright sem os vazamentos de automação)
-abre o Chrome do sistema com um perfil próprio, carrega a página do Akirabox e deixa o
-widget da PRÓPRIA página se validar, do mesmo jeito que o Kitsune fazia no navegador
-do usuário. Quando o widget não se resolve sozinho, o clique na caixa é feito com o
-mouse (movimento + clique em coordenadas), não dentro do iframe. Passada a verificação,
-o link /download/ aparece no DOM e é lido de lá, junto com os cookies da sessão.
+Replaces Kitsune. patchright (a Playwright fork without automation leaks)
+opens the system Chrome with its own profile, loads the Akirabox page, and lets the
+page's OWN widget validate, just as Kitsune did in the user's browser. When the widget
+does not resolve itself, the click on the box is done with the mouse (movement + click
+at coordinates), not inside the iframe. After verification passes, the /download/ link
+appears in the DOM and is read from there, along with the session cookies.
 
-Por que não injetar um widget próprio: o Cloudflare só entrega o token a um widget
-renderizado na origem certa e num navegador que ele considera legítimo. Navegador
-headless, ``--disable-web-security`` e ``window.stop()`` com o body apagado são exatamente
-os sinais que ele usa para recusar. Por isso o Chrome roda "com janela" e, no Linux,
-dentro de um display virtual (Xvfb): nada aparece na tela.
+Why not inject its own widget: Cloudflare only delivers the token to a widget rendered
+on the correct origin and in a browser it considers legitimate. Headless browser,
+``--disable-web-security`` and ``window.stop()`` with the body cleared are exactly
+the signals it uses to refuse. That is why Chrome runs "with a window" and, on Linux,
+inside a virtual display (Xvfb): nothing appears on the screen.
 """
 
 import asyncio
@@ -31,12 +31,12 @@ logger = logging.getLogger(__name__)
 
 IFRAME_SELECTOR = "iframe[src*='challenges.cloudflare.com']"
 
-# Tempos (segundos) da espera pelo link; módulo-level para os testes zerarem.
-_AUTO_SOLVE_GRACE = 4.0    # o widget não interativo costuma se resolver sozinho nesse prazo
-_CLICK_INTERVAL = 6.0      # intervalo entre cliques na caixa
-_POLL_INTERVAL = 1.0       # intervalo entre leituras do DOM
+# Link wait times (seconds); module-level so tests can zero them.
+_AUTO_SOLVE_GRACE = 4.0    # the non-interactive widget usually resolves itself within this deadline
+_CLICK_INTERVAL = 6.0      # interval between clicks on the box
+_POLL_INTERVAL = 1.0       # interval between DOM reads
 
-# Primeiro link /download/ habilitado da página (o botão fica desabilitado até o Turnstile passar).
+# First enabled /download/ link on the page (the button stays disabled until Turnstile passes).
 _FIND_LINK_JS = """
 () => {
     for (const a of document.querySelectorAll('a[href]')) {
@@ -49,7 +49,7 @@ _FIND_LINK_JS = """
 }
 """
 
-# O widget já devolveu um token (o campo escondido do Turnstile foi preenchido).
+# The widget has already returned a token (the hidden Turnstile field was filled).
 _TOKEN_READY_JS = """
 () => Array.from(document.querySelectorAll('[name="cf-turnstile-response"]'))
     .some(input => input.value)
@@ -57,25 +57,25 @@ _TOKEN_READY_JS = """
 
 
 class TurnstileSolverError(RuntimeError):
-    """Erro ao abrir o navegador ou ao obter o link depois do Turnstile."""
+    """Error opening the browser or getting the link after Turnstile."""
 
 
 @dataclass
 class BrowserResolution:
-    """Link direto lido da página real e os cookies da sessão do navegador."""
+    """Direct link read from the real page and the browser's session cookies."""
     url: str
     cookies: dict = field(default_factory=dict)
 
 
 class _VirtualDisplay:
-    """Display virtual (Xvfb) para o Chrome rodar com janela sem mostrá-la na tela."""
+    """Virtual display (Xvfb) for Chrome to run with a window without showing it on screen."""
 
     def __init__(self):
         self._process: Optional[asyncio.subprocess.Process] = None
         self.name: Optional[str] = None
 
     async def start(self) -> Optional[str]:
-        """Sobe o Xvfb e devolve o nome do display (ex.: ':99'), ou None se não der."""
+        """Starts Xvfb and returns the display name (e.g. ':99'), or None if it fails."""
         if not sys.platform.startswith("linux") or not shutil.which("Xvfb"):
             return None
         self._process = await asyncio.create_subprocess_exec(
@@ -84,7 +84,7 @@ class _VirtualDisplay:
             stderr=asyncio.subprocess.DEVNULL,
         )
         try:
-            # O Xvfb escolhe um display livre e escreve o número no fd 1 quando está pronto.
+            # Xvfb chooses a free display and writes the number to fd 1 when ready.
             line = await asyncio.wait_for(self._process.stdout.readline(), 10)
         except asyncio.TimeoutError:
             await self.stop()
@@ -109,7 +109,7 @@ class _VirtualDisplay:
 
 
 class _PatchrightSolver:
-    """Resolve o link de download do Akirabox atrás do Turnstile usando o patchright."""
+    """Resolves the Akirabox download link behind Turnstile using patchright."""
 
     def __init__(
         self,
@@ -128,21 +128,21 @@ class _PatchrightSolver:
         self.useragent = useragent
         self.timeout = timeout
         self.max_attempts = max_attempts
-        # Um perfil persistente só pode ser aberto por um Chrome por vez.
+        # A persistent profile can only be opened by one Chrome at a time.
         self._lock = asyncio.Lock()
 
     async def resolve_link(self, siteurl: str) -> BrowserResolution:
-        """Abre a página real, espera o Turnstile passar e devolve o link /download/ + cookies.
+        """Opens the real page, waits for Turnstile to pass, and returns the /download/ link + cookies.
 
         Raises:
-            TurnstileSolverError: patchright/Chrome ausente, ou o link não apareceu a tempo.
+            TurnstileSolverError: patchright/Chrome missing, or the link did not appear in time.
         """
         try:
             from patchright.async_api import async_playwright
         except ImportError as exc:
             raise TurnstileSolverError(
-                "patchright não está instalado. Execute: pip install -r requirements.txt "
-                "e depois: patchright install chrome"
+                "patchright is not installed. Run: pip install -r requirements.txt "
+                "and then: patchright install chrome"
             ) from exc
 
         async with self._lock:
@@ -151,8 +151,8 @@ class _PatchrightSolver:
             display_name = await display.start() if display else None
             if display and display_name is None and sys.platform.startswith("linux"):
                 logger.warning(
-                    "Xvfb não encontrado: o Chrome vai abrir uma janela de verdade durante a "
-                    "resolução. Instale o Xvfb (pacote xorg-server-xvfb ou xvfb) para escondê-la."
+                    "Xvfb not found: Chrome will open a real window during "
+                    "resolution. Install Xvfb (xorg-server-xvfb or xvfb package) to hide it."
                 )
 
             try:
@@ -160,7 +160,7 @@ class _PatchrightSolver:
                     context = await self._launch(playwright, display_name)
                     try:
                         page = context.pages[0] if context.pages else await context.new_page()
-                        logger.info(f"Abrindo a página real no Chrome: {siteurl}")
+                        logger.info(f"Opening the real page in Chrome: {siteurl}")
                         await page.goto(siteurl, wait_until="domcontentloaded", timeout=self.timeout * 1000)
 
                         link = await self._wait_for_link(page)
@@ -168,14 +168,14 @@ class _PatchrightSolver:
                             iframe = await self._has_iframe(page)
                             debug = await self._save_debug(page)
                             raise TurnstileSolverError(
-                                f"O link de download não apareceu em {self.timeout}s "
-                                f"(iframe do Turnstile na página: {'sim' if iframe else 'não'}). "
-                                f"Captura da página: {debug or 'indisponível'}"
+                                f"The download link did not appear in {self.timeout}s "
+                                f"(Turnstile iframe on page: {'yes' if iframe else 'no'}). "
+                                f"Page capture: {debug or 'unavailable'}"
                             )
 
                         cookies = await self._cookies(context)
                         logger.info(
-                            f"Link obtido da página real em {time.monotonic() - started:.1f}s "
+                            f"Link obtained from the real page in {time.monotonic() - started:.1f}s "
                             f"({len(cookies)} cookie(s))"
                         )
                         return BrowserResolution(url=link, cookies=cookies)
@@ -187,13 +187,13 @@ class _PatchrightSolver:
             except TurnstileSolverError:
                 raise
             except Exception as exc:
-                raise TurnstileSolverError(f"Falha ao resolver o Turnstile no navegador: {exc}") from exc
+                raise TurnstileSolverError(f"Failed to resolve Turnstile in browser: {exc}") from exc
             finally:
                 if display:
                     await display.stop()
 
     async def _launch(self, playwright, display_name: Optional[str]):
-        """Abre o contexto persistente, preferindo o Chrome do sistema e caindo no Chromium."""
+        """Opens the persistent context, preferring system Chrome and falling back to Chromium."""
         env = dict(os.environ)
         if display_name:
             env["DISPLAY"] = display_name
@@ -205,13 +205,13 @@ class _PatchrightSolver:
             channels.append(self.browser_type)
         elif self.browser_type != "chromium":
             raise TurnstileSolverError(
-                f"Tipo de navegador não suportado: {self.browser_type}. Use chrome, msedge ou chromium."
+                f"Unsupported browser type: {self.browser_type}. Use chrome, msedge or chromium."
             )
-        channels.append(None)  # Chromium do patchright
+        channels.append(None)  # patchright Chromium
 
         self.profile_dir.mkdir(parents=True, exist_ok=True)
-        # Sem argumentos extras, sem viewport fixo e sem User-Agent próprio: cada um
-        # desses é um sinal de automação que o Turnstile procura.
+        # No extra arguments, no fixed viewport, no custom User-Agent: each
+        # of these is an automation signal that Turnstile looks for.
         options: dict = {
             "user_data_dir": str(self.profile_dir),
             "headless": self.headless,
@@ -227,14 +227,14 @@ class _PatchrightSolver:
                 return await playwright.chromium.launch_persistent_context(channel=channel, **options)
             except Exception as exc:
                 last_error = exc
-                logger.warning(f"Não consegui abrir o navegador ({channel or 'chromium'}): {exc}")
+                logger.warning(f"Could not open browser ({channel or 'chromium'}): {exc}")
         raise TurnstileSolverError(
-            "Não foi possível abrir o Chrome. Instale com: patchright install chrome "
-            f"(ou patchright install chromium). Último erro: {last_error}"
+            "Could not open Chrome. Install with: patchright install chrome "
+            f"(or patchright install chromium). Last error: {last_error}"
         ) from last_error
 
     async def _wait_for_link(self, page) -> Optional[str]:
-        """Lê o DOM até o link /download/ habilitar; clica na caixa se o widget não se resolver."""
+        """Reads the DOM until the /download/ link enables; clicks the box if the widget does not resolve itself."""
         now = time.monotonic()
         deadline = now + self.timeout
         next_click = now + _AUTO_SOLVE_GRACE
@@ -247,7 +247,7 @@ class _PatchrightSolver:
             if clicks < self.max_attempts and now >= next_click and not await self._token_ready(page):
                 if await self._click_widget(page):
                     clicks += 1
-                    logger.info(f"Cliquei na caixa do Turnstile ({clicks}/{self.max_attempts})")
+                    logger.info(f"Clicked the Turnstile box ({clicks}/{self.max_attempts})")
                 next_click = now + _CLICK_INTERVAL
             await asyncio.sleep(_POLL_INTERVAL)
         return await self._find_link(page)
@@ -255,7 +255,7 @@ class _PatchrightSolver:
     async def _find_link(self, page) -> Optional[str]:
         try:
             return await page.evaluate(_FIND_LINK_JS) or None
-        except Exception:  # navegação em andamento: tenta de novo no próximo ciclo
+        except Exception:  # navigation in progress: try again next cycle
             return None
 
     async def _token_ready(self, page) -> bool:
@@ -271,7 +271,7 @@ class _PatchrightSolver:
             return False
 
     async def _click_widget(self, page) -> bool:
-        """Clica na caixa do Turnstile com o mouse (o iframe é cross-origin: sem DOM interno)."""
+        """Clicks the Turnstile box with the mouse (the iframe is cross-origin: no internal DOM)."""
         try:
             frame = await page.query_selector(IFRAME_SELECTOR)
             if frame is None:
@@ -284,7 +284,7 @@ class _PatchrightSolver:
             if not box or box["width"] < 20 or box["height"] < 20:
                 return False
 
-            # A caixa fica perto da borda esquerda do widget.
+            # The box is near the left edge of the widget.
             x = box["x"] + min(30.0, box["width"] / 4) + random.uniform(-3, 3)
             y = box["y"] + box["height"] / 2 + random.uniform(-3, 3)
             await page.mouse.move(x - random.uniform(80, 160), y + random.uniform(-60, 60), steps=random.randint(6, 10))
@@ -293,11 +293,11 @@ class _PatchrightSolver:
             await page.mouse.click(x, y)
             return True
         except Exception as exc:
-            logger.debug(f"Clique no Turnstile falhou: {exc}")
+            logger.debug(f"Turnstile click failed: {exc}")
             return False
 
     async def _cookies(self, context) -> dict:
-        """Cookies do contexto no formato {nome: valor}."""
+        """Context cookies in {name: value} format."""
         try:
             return {
                 c["name"]: c["value"]
@@ -305,11 +305,11 @@ class _PatchrightSolver:
                 if c.get("name") and c.get("value")
             }
         except Exception as exc:
-            logger.debug(f"Não foi possível ler os cookies: {exc}")
+            logger.debug(f"Could not read cookies: {exc}")
             return {}
 
     async def _save_debug(self, page) -> Optional[str]:
-        """Salva captura e HTML da página em LOGS_DIR para diagnosticar o bloqueio."""
+        """Saves screenshot and page HTML to LOGS_DIR to diagnose the blockage."""
         try:
             config.LOGS_DIR.mkdir(parents=True, exist_ok=True)
             stem = config.LOGS_DIR / f"akirabox-turnstile-{time.strftime('%d-%m-%Y-%H-%M-%S')}"
@@ -317,13 +317,13 @@ class _PatchrightSolver:
             Path(f"{stem}.html").write_text(await page.content(), encoding="utf-8")
             return f"{stem}.png"
         except Exception as exc:
-            logger.debug(f"Não foi possível salvar a captura de depuração: {exc}")
+            logger.debug(f"Could not save debug capture: {exc}")
             return None
 
 
-# Instância global. Os parâmetros ficam fixos aqui de propósito: o Turnstile do
-# Akirabox só passa de forma confiável com um Chromium real e visível (aberto em
-# um display virtual no Linux), então não há o que ajustar por usuário.
+# Global instance. The parameters stay fixed here on purpose: the Akirabox Turnstile
+# only passes reliably with a real, visible Chromium (opened in a virtual display on
+# Linux), so there is nothing for the user to adjust.
 turnstile_solver = _PatchrightSolver(
     headless=False,
     virtual_display=True,

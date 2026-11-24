@@ -1,8 +1,8 @@
-"""Configuração do PS4 Games Downloader.
+"""Configuration for PS4 Games Downloader.
 
-Edite os valores abaixo para o seu console e preferências.
-Segredos (tokens e chaves de API) e dados específicos da sua máquina (IP do
-PS4, diretórios) ficam no arquivo .env — veja .env.example.
+Edit the values below for your console and preferences.
+Secrets (tokens and API keys) and machine-specific data (PS4 IP,
+directories) are in the .env file — see .env.example.
 """
 import os
 import socket
@@ -17,13 +17,13 @@ BASE_DIR = Path(__file__).resolve().parent
 
 
 def _env_path(name: str, default: "Path | None" = None) -> "Path | None":
-    """Lê um caminho do .env (aceita ~); devolve `default` se estiver vazio."""
+    """Reads a path from .env (accepts ~); returns `default` if empty."""
     raw = os.getenv(name, "").strip().strip('"').strip("'")
     return Path(raw).expanduser() if raw else default
 
 
 # ===========================================================================
-# SEGREDOS — lidos do .env (NÃO coloque valores aqui)
+# SECRETS — read from .env (do NOT put values here)
 # ===========================================================================
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
@@ -31,15 +31,15 @@ LLM_API_KEY = os.getenv("LLM_API_KEY", "")
 # ===========================================================================
 # TELEGRAM
 # ===========================================================================
-# IDs do Telegram autorizados (lista vazia = permite qualquer um).
-# Lido do .env: TELEGRAM_ALLOWED_USERS=123,456
+# Authorized Telegram IDs (empty list = allows anyone).
+# Read from .env: TELEGRAM_ALLOWED_USERS=123,456
 _allowed_users_raw = os.getenv("TELEGRAM_ALLOWED_USERS", "")
 TELEGRAM_ALLOWED_USERS = [
     int(u.strip()) for u in _allowed_users_raw.split(",") if u.strip().isdigit()
 ]
 
 # ===========================================================================
-# LLM — provedor de IA
+# LLM — AI provider
 # ===========================================================================
 LLM_PROVIDER = "kilo"
 LLM_MODEL = "particle-ai/particle-1:free"
@@ -51,7 +51,7 @@ LLM_FALLBACK_MODELS = [
 ]
 
 # ===========================================================================
-# PS4 — console e rede local
+# PS4 — console and local network
 # ===========================================================================
 class PS4Model(str, Enum):
     SLIM = "PS4 Slim"
@@ -64,7 +64,7 @@ PS4_PORT = 9090
 PS4_FIRMWARE = "9.00"
 PS4_HEN_VERSION = "GoldHEN v2.4b18.3"
 
-# IP do console na rede local (obrigatório) — definido no .env
+# Console IP on the local network (required) — defined in .env
 PS4_IP = os.getenv("PS4_IP", "").strip()
 
 
@@ -79,14 +79,14 @@ def _detect_pc_ip() -> str:
         return ""
 
 
-# IP do PC que roda o bot: fixe com PC_IP no .env ou deixe vazio para detectar
+# IP of the PC running the bot: fix with PC_IP in .env or leave empty to detect
 PC_IP = os.getenv("PC_IP", "").strip() or _detect_pc_ip()
 
-# Porta do DirectPackageInstaller
+# DirectPackageInstaller port
 DPI_PORT = 8080
 
 # ===========================================================================
-# PREFERÊNCIAS DE VERSÃO — idioma e região usados pela LLM na escolha
+# VERSION PREFERENCES — language and region used by LLM in selection
 # ===========================================================================
 class Region(str, Enum):
     USA = "USA"
@@ -95,28 +95,28 @@ class Region(str, Enum):
     ASIA = "ASIA"
 
 
-# Idioma desejado para áudio/voz e legendas, em texto livre (vai direto para o
-# prompt da LLM). Ex.: "Português (PT-BR)", "Inglês", "Espanhol", "Japonês".
+# Desired language for audio/voice and subtitles, as free text (goes directly to the
+# LLM prompt). Ex.: "Portuguese (PT-BR)", "English", "Spanish", "Japanese".
 PREFERRED_LANGUAGE = "Português (PT-BR)"
 
-# Regiões em ordem de preferência: a primeira é a preferida e as seguintes
-# servem de desempate. Ex.: [Region.JPN, Region.ASIA, Region.USA, Region.EUR]
+# Regions in order of preference: the first is preferred and the following
+# serve as tie-breaker. Ex.: [Region.JPN, Region.ASIA, Region.USA, Region.EUR]
 PREFERRED_REGIONS = [Region.USA, Region.EUR, Region.JPN, Region.ASIA]
 
 # ===========================================================================
-# ARMAZENAMENTO
+# STORAGE
 # ===========================================================================
-# Espaço livre mínimo (GB) em DOWNLOAD_DIR para aceitar um novo pedido. Um jogo
-# grande pode passar de 40 GB e a extração do .rar precisa de espaço extra.
+# Minimum free space (GB) in DOWNLOAD_DIR to accept a new request. A large game
+# can exceed 40 GB and .rar extraction needs extra space.
 MIN_FREE_SPACE_GB = 60
 
-# Caminhos da sua máquina — definidos no .env
+# Paths on your machine — defined in .env
 DOWNLOAD_DIR = _env_path("DOWNLOAD_DIR", BASE_DIR / "downloads")
 DIRECT_PACKAGE_INSTALLER_PATH = _env_path("DIRECT_PACKAGE_INSTALLER_PATH")
 
-# Calcula e registra o SHA-256 de cada .pkg antes de enviá-lo ao PS4 (útil para
-# conferir com o hash da página, se houver). Ler pacotes de dezenas de GB leva
-# alguns minutos, então fica desligado por padrão.
+# Calculates and logs the SHA-256 of each .pkg before sending it to the PS4 (useful for
+# comparing with the page hash, if any). Reading packages of dozens of GB takes
+# a few minutes, so it stays off by default.
 VERIFY_PKG_HASH = False
 
 # ===========================================================================
@@ -130,10 +130,10 @@ FICHIER_DL_CLI_DIR = _env_path("FICHIER_DL_CLI_DIR", Path.home() / "Projects" / 
 # ===========================================================================
 # KITSUNE / FALLBACK
 # ===========================================================================
-# Define se o fluxo de resolução usa o Kitsune (navegador Zen/Firefox aberto
-# com a extensão Kitsune) ou o método sem navegador (httpx + patchright para
-# Akirabox / fastforward para agregadores). Quando verdadeiro, o Kitsune é
-# tentado primeiro e, em caso de erro, cai no método sem navegador.
+# Defines whether the resolution flow uses Kitsune (open Zen/Firefox browser
+# with the Kitsune extension) or the browserless method (httpx + patchright for
+# Akirabox / fastforward for aggregators). When true, Kitsune is tried first
+# and, on error, falls back to the browserless method.
 USE_KITSUNE = True
 
 # ===========================================================================

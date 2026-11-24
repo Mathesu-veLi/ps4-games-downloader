@@ -7,10 +7,10 @@ logger = logging.getLogger(__name__)
 
 
 def _password_args(tool: str, pwd: str) -> List[str]:
-    """Argumento de senha de cada ferramenta.
+    """Password argument for each tool.
 
-    Um `-p` vazio faz unrar/7z perguntarem a senha no terminal e travarem o bot;
-    sem senha, o unrar recebe `-p-` e o 7z fica sem a opção.
+    An empty -p makes unrar/7z ask for the password on the terminal and freeze the bot;
+    without a password, unrar receives -p- and 7z is left without the option.
     """
     if pwd:
         return [f"-p{pwd}"]
@@ -18,38 +18,38 @@ def _password_args(tool: str, pwd: str) -> List[str]:
 
 
 def _mask_password(cmd: List[str]) -> str:
-    """Junta o comando para o log escondendo a senha (-p<senha>)."""
+    """Joins the command for the log hiding the password (-p<password>)."""
     return " ".join("-p***" if part.startswith("-p") and part != "-p-" else part for part in cmd)
 
 
 async def extract_and_cleanup(file_path: Path, password: Optional[str] = None) -> List[Path]:
     """
-    Verifica se o arquivo baixado é um .pkg ou arquivo compactado (.rar, .zip, .7z).
-    Se for compactado, descompacta com a senha fornecida (ou padrão),
-    exclui os arquivos compactados para liberar espaço no disco e retorna os .pkg encontrados.
+    Checks whether the downloaded file is a .pkg or compressed archive (.rar, .zip, .7z).
+    If compressed, extracts it with the provided (or default) password,
+    deletes the compressed files to free disk space and returns the .pkg files found.
     """
     file_path = Path(file_path)
     if not file_path.exists():
-        raise FileNotFoundError(f"Arquivo não encontrado: {file_path}")
+        raise FileNotFoundError(f"File not found: {file_path}")
 
-    # Se já é um PKG direto, não precisa extrair
+    # If it is already a direct PKG, no extraction needed
     if file_path.suffix.lower() == ".pkg":
-        logger.info(f"O arquivo {file_path.name} já é um .pkg direto.")
+        logger.info(f"The file {file_path.name} is already a direct .pkg.")
         return [file_path]
 
     extract_dir = file_path.parent
     pwd = password or ""
     logger.info(
-        f"Iniciando descompactação de {file_path.name} "
-        f"({'com senha' if pwd else 'sem senha'})"
+        f"Starting extraction of {file_path.name} "
+        f"({'with password' if pwd else 'without password'})"
     )
 
-    # Se for RAR (incluindo multi-parte part01.rar / part1.rar)
+    # If RAR (including multi-part part01.rar / part1.rar)
     is_rar = any(ext in file_path.name.lower() for ext in [".rar", ".r00", ".r01"])
     success = False
 
     if is_rar:
-        # Tenta primeiro com unrar
+        # Try first with unrar
         unrar_cmd = [
             "unrar",
             "x",
@@ -59,15 +59,15 @@ async def extract_and_cleanup(file_path: Path, password: Optional[str] = None) -
             str(file_path),
             str(extract_dir) + "/"
         ]
-        logger.info(f"Executando unrar: {_mask_password(unrar_cmd)}")
+        logger.info(f"Running unrar: {_mask_password(unrar_cmd)}")
         proc = await asyncio.create_subprocess_exec(*unrar_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         out, err = await proc.communicate()
         if proc.returncode == 0:
             success = True
         else:
-            logger.warning(f"unrar retornou erro ({proc.returncode}): {err.decode(errors='replace')}. Tentando 7z...")
+            logger.warning(f"unrar returned error ({proc.returncode}): {err.decode(errors='replace')}. Trying 7z...")
 
-    # Se não for RAR ou se unrar falhar, tenta com 7z
+    # If not RAR or unrar failed, try with 7z
     if not success:
         seven_zip_cmd = [
             "7z",
@@ -77,29 +77,29 @@ async def extract_and_cleanup(file_path: Path, password: Optional[str] = None) -
             "-y",
             str(file_path)
         ]
-        logger.info(f"Executando 7z: {_mask_password(seven_zip_cmd)}")
+        logger.info(f"Running 7z: {_mask_password(seven_zip_cmd)}")
         proc = await asyncio.create_subprocess_exec(*seven_zip_cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         out, err = await proc.communicate()
         if proc.returncode == 0:
             success = True
         else:
-            raise RuntimeError(f"Falha na extração de {file_path.name}: {err.decode(errors='replace')}")
+            raise RuntimeError(f"Extraction failure of {file_path.name}: {err.decode(errors='replace')}")
 
-    # Localiza todos os PKGs resultantes
+    # Locates all resulting PKGs
     pkg_files = sorted(extract_dir.glob("*.pkg"), key=lambda f: f.stat().st_mtime, reverse=True)
     if not pkg_files:
-        raise FileNotFoundError(f"Nenhum arquivo .pkg encontrado após extrair {file_path.name}")
+        raise FileNotFoundError(f"No .pkg file found after extracting {file_path.name}")
 
-    logger.info(f"Extração concluída com sucesso! PKGs encontrados: {[f.name for f in pkg_files]}")
+    logger.info(f"Extraction completed successfully! PKGs found: {[f.name for f in pkg_files]}")
 
-    # Limpeza dos arquivos compactados para poupar espaço em disco
+    # Cleanup of compressed files to save disk space
     archive_patterns = ["*.rar", "*.zip", "*.7z", "*.r[0-9][0-9]"]
     for pat in archive_patterns:
         for arch_file in extract_dir.glob(pat):
             try:
                 arch_file.unlink()
-                logger.info(f"Arquivo compactado removido para liberar espaço: {arch_file.name}")
+                logger.info(f"Compressed file removed to free space: {arch_file.name}")
             except Exception as e:
-                logger.warning(f"Erro ao remover arquivo temporário {arch_file}: {e}")
+                logger.warning(f"Error removing temporary file {arch_file}: {e}")
 
     return pkg_files

@@ -57,7 +57,7 @@ class AuthorizationTest(BotTestCase):
         update = make_update(user_id=9)
         with mock.patch.object(config, "TELEGRAM_ALLOWED_USERS", [1]):
             await bot.handle_game_request(update, mock.Mock())
-        self.assertIn("não tem autorização", replies(update)[0])
+        self.assertIn("You are not authorized", replies(update)[0])
         self.assertEqual(bot.job_queue.jobs(), [])
 
 
@@ -68,7 +68,7 @@ class CommandsTest(BotTestCase):
         for command in bot.BOT_COMMANDS:
             self.assertTrue(command.description)
             self.assertIn(f"/{command.command} - {command.description}", bot.commands_help())
-        for expected in ("start", "ajuda", "status", "fila", "cancelar", "espaco", "ps4"):
+        for expected in ("start", "help", "status", "queue", "cancel", "space", "ps4"):
             self.assertIn(expected, names)
 
     async def test_post_init_registra_os_comandos_no_telegram(self):
@@ -78,12 +78,12 @@ class CommandsTest(BotTestCase):
 
     async def test_post_init_nao_quebra_se_o_telegram_falhar(self):
         app = SimpleNamespace(bot=SimpleNamespace(set_my_commands=mock.AsyncMock(side_effect=RuntimeError("rede"))))
-        await bot.post_init(app)  # não deve lançar
+        await bot.post_init(app)  # should not raise
 
     async def test_fila_vazia(self):
         update = make_update()
         await bot.queue_command(update, mock.Mock())
-        self.assertIn("vazia", replies(update)[0])
+        self.assertIn("The queue is empty", replies(update)[0])
 
     async def test_fila_mostra_andamento_e_espera(self):
         running = bot.job_queue.add(1, "Bloodborne")
@@ -92,14 +92,14 @@ class CommandsTest(BotTestCase):
         update = make_update(user_id=1)
         await bot.queue_command(update, mock.Mock())
         text = replies(update)[0]
-        self.assertIn("▶️ Bloodborne (seu) — em andamento", text)
+        self.assertIn("▶️ Bloodborne (yours) — in progress", text)
         self.assertIn("1. Spider-Man", text)
         bot.job_queue.release(running)
 
     async def test_cancelar_sem_pedidos(self):
         update = make_update()
         await bot.cancel_command(update, mock.Mock())
-        self.assertIn("não tem pedidos", replies(update)[0])
+        self.assertIn("You have no requests", replies(update)[0])
 
     async def test_cancelar_interrompe_o_download_em_andamento(self):
         job = bot.job_queue.add(1, "Bloodborne")
@@ -110,14 +110,14 @@ class CommandsTest(BotTestCase):
         await bot.cancel_command(update, mock.Mock())
         self.assertTrue(event.is_set())
         self.assertTrue(job.cancelled)
-        self.assertIn("interrompido", replies(update)[0])
+        self.assertIn("interrupted", replies(update)[0])
         bot.job_queue.release(job)
 
     async def test_espaco_mostra_livre_e_minimo(self):
         update = make_update()
         await bot.space_command(update, mock.Mock())
         text = replies(update)[0]
-        self.assertIn("Espaço em disco", text)
+        self.assertIn("Disk space", text)
         self.assertIn("60 GB", text)
 
     async def test_ps4_offline_e_online(self):
@@ -149,7 +149,7 @@ class HandleGameRequestTest(BotTestCase):
         with mock.patch.object(bot, "free_space_gb", return_value=10), \
                 mock.patch.object(bot, "_process_game_request", process):
             await bot.handle_game_request(update, mock.Mock())
-        self.assertIn("Espaço insuficiente", replies(update)[0])
+        self.assertIn("Insufficient space", replies(update)[0])
         process.assert_not_called()
         self.assertEqual(bot.job_queue.jobs(), [])
 
@@ -162,7 +162,7 @@ class HandleGameRequestTest(BotTestCase):
         process.assert_awaited_once()
         self.assertEqual(process.await_args.args[2].query, "Bloodborne")
         self.assertEqual(bot.job_queue.jobs(), [])
-        self.assertEqual(replies(update), [])  # sem espera, sem aviso de fila
+        self.assertEqual(replies(update), [])  # no wait, no queue notice
 
     async def test_mensagem_vazia_e_ignorada(self):
         update = make_update(text="   ")
@@ -188,7 +188,7 @@ class HandleGameRequestTest(BotTestCase):
             await asyncio.sleep(0)
             task_b = asyncio.create_task(bot.handle_game_request(second, mock.Mock()))
             await asyncio.sleep(0.01)
-            self.assertIn("posição 1", replies(second)[0])
+            self.assertIn("position 1", replies(second)[0])
             self.assertEqual(order, ["inicio A"])
             gate.set()
             await asyncio.gather(task_a, task_b)
@@ -212,8 +212,8 @@ class HandleGameRequestTest(BotTestCase):
             await asyncio.wait_for(task_b, timeout=1)
             gate.set()
             await task_a
-        self.assertIn("removido da fila", replies(second)[-1])
-        self.assertEqual(process.await_count, 1)  # só o pedido A foi processado
+        self.assertIn("removed from the queue", replies(second)[-1])
+        self.assertEqual(process.await_count, 1)  # only request A was processed
 
 
 class NotifyTest(BotTestCase):
@@ -224,7 +224,7 @@ class NotifyTest(BotTestCase):
 
     async def test_falha_no_envio_nao_propaga(self):
         context = SimpleNamespace(bot=SimpleNamespace(send_message=mock.AsyncMock(side_effect=RuntimeError("x"))))
-        await bot.notify(context, 42, "pronto")  # não deve lançar
+        await bot.notify(context, 42, "pronto")  # should not raise
 
 
 class MainSetupTest(unittest.TestCase):
@@ -233,7 +233,7 @@ class MainSetupTest(unittest.TestCase):
                 mock.patch("telegram.ext.Application.run_polling", autospec=True) as polling:
             bot.main()
         polling.assert_called_once()
-        return polling.call_args.args[0]  # a Application que recebeu run_polling()
+        return polling.call_args.args[0]  # the Application that received run_polling()
 
     def test_registra_um_handler_para_cada_comando_do_menu(self):
         app = self.build_app()
@@ -247,7 +247,7 @@ class MainSetupTest(unittest.TestCase):
             self.assertIn(command.command, registered)
 
     def test_processa_updates_em_paralelo(self):
-        # sem isso /fila, /cancelar e o botão de cancelar esperam o download terminar
+        # without this /queue, /cancel and the cancel button wait for the download to finish
         self.assertGreater(self.build_app().concurrent_updates, 1)
 
     def test_sem_token_nao_inicia(self):

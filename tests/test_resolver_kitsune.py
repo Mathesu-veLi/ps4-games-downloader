@@ -14,7 +14,7 @@ FILE_LINK = "https://akirabox.to/Zz9/file"
 
 
 def fake_tools(**overrides):
-    """Dublê do módulo `kitsune.tools` com respostas mínimas válidas."""
+    """Stub of the `kitsune.tools` module with minimal valid responses."""
     base = dict(
         browser_tabs=mock.Mock(return_value={"ok": True, "tabId": 7}),
         browser_links=mock.Mock(return_value={"ok": True, "links": []}),
@@ -35,13 +35,13 @@ def with_tools(tools):
 class PageReadersTest(unittest.TestCase):
     def test_page_links_filtra_itens_que_nao_sao_dict(self):
         tools = fake_tools(
-            browser_links=mock.Mock(return_value={"ok": True, "links": [{"href": "a"}, "lixo", None]})
+            browser_links=mock.Mock(return_value={"ok": True, "links": [{"href": "a"}, "junk", None]})
         )
         with with_tools(tools):
             self.assertEqual(resolver._page_links(1), [{"href": "a"}])
 
     def test_page_links_devolve_lista_vazia_em_erro(self):
-        tools = fake_tools(browser_links=mock.Mock(side_effect=RuntimeError("sem navegador")))
+        tools = fake_tools(browser_links=mock.Mock(side_effect=RuntimeError("no browser")))
         with with_tools(tools):
             self.assertEqual(resolver._page_links(1), [])
 
@@ -54,7 +54,7 @@ class PageReadersTest(unittest.TestCase):
         info = {"needs_user": {"reason": "human_check"}}
         with with_tools(fake_tools(browser_page_info=mock.Mock(return_value=info))):
             self.assertEqual(resolver._needs_human_check(1), info["needs_user"])
-        outro = {"needs_user": {"reason": "outra_coisa"}}
+        outro = {"needs_user": {"reason": "other_thing"}}
         with with_tools(fake_tools(browser_page_info=mock.Mock(return_value=outro))):
             self.assertIsNone(resolver._needs_human_check(1))
 
@@ -115,7 +115,7 @@ class CookiesTest(unittest.TestCase):
 
 
 class KitsuneFirstWithFallbackTest(unittest.TestCase):
-    """Kitsune é a primeira opção; o método sem navegador só entra se ele falhar."""
+    """Kitsune is the first option; the no-browser method only enters if it fails."""
 
     def setUp(self):
         patches = [
@@ -141,7 +141,7 @@ class KitsuneFirstWithFallbackTest(unittest.TestCase):
         tools.browser_tabs.assert_called()  # abriu e fechou a aba
 
     def test_pasta_cai_no_metodo_direto_quando_o_navegador_nao_esta_aberto(self):
-        tools = fake_tools(browser_tabs=mock.Mock(side_effect=ConnectionError("navegador fechado")))
+        tools = fake_tools(browser_tabs=mock.Mock(side_effect=ConnectionError("browser closed")))
         direct = mock.AsyncMock(return_value=[FILE_LINK])
         with with_tools(tools), \
                 mock.patch.object(resolver, "_ensure_kitsune"), \

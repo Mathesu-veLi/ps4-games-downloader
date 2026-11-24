@@ -12,32 +12,32 @@ logger = logging.getLogger(__name__)
 
 def is_ps4_online(host: Optional[str] = None, port: Optional[int] = None, timeout: float = 2.0) -> bool:
     """
-    Verifica se o PS4 está ligado e acessível na rede local via socket TCP.
+    Checks if the PS4 is on and accessible on the local network via TCP socket.
     """
     target_host = host or config.PS4_IP
     target_port = port or config.PS4_PORT
     if not target_host:
-        logger.warning("PS4_IP não está configurado no .env.")
+        logger.warning("PS4_IP is not configured in .env.")
         return False
 
-    logger.debug(f"Verificando PS4 em {target_host}:{target_port}...")
+    logger.debug(f"Checking PS4 at {target_host}:{target_port}...")
 
-    # Testa primeiro na porta do binloader/rpi
+    # Tests first on the binloader/rpi port
     try:
         with socket.create_connection((target_host, target_port), timeout=timeout):
-            logger.info(f"PS4 online em {target_host}:{target_port}.")
+            logger.info(f"PS4 online at {target_host}:{target_port}.")
             return True
     except (socket.timeout, ConnectionRefusedError, OSError):
         pass
 
-    # Fallback: testa ping simples de ICMP
+    # Fallback: tests simple ICMP ping
     try:
         import subprocess
         res = subprocess.run(["ping", "-c", "1", "-W", "1", target_host], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         online = res.returncode == 0
         logger.info(
-            f"PS4 {'responde ao ping' if online else 'não responde'} "
-            f"(porta {target_port} indisponível)."
+            f"PS4 {'responds to ping' if online else 'does not respond'} "
+            f"(port {target_port} unavailable)."
         )
         return online
     except Exception:
@@ -46,21 +46,21 @@ def is_ps4_online(host: Optional[str] = None, port: Optional[int] = None, timeou
 
 async def send_pkg_to_ps4(pkg_path: Path) -> bool:
     """
-    Envia um arquivo .pkg para o PS4 usando o DirectPackageInstaller.Desktop via CLI.
+    Sends a .pkg file to the PS4 using DirectPackageInstaller.Desktop via CLI.
     """
     pkg_path = Path(pkg_path).resolve()
     if not pkg_path.exists():
-        raise FileNotFoundError(f"Arquivo PKG não encontrado: {pkg_path}")
+        raise FileNotFoundError(f"PKG file not found: {pkg_path}")
 
-    # Garante que o .pkg está inteiro antes de gastar tempo enviando ao console
+    # Ensures the .pkg is complete before wasting time sending to the console
     check = await pkg_verify.verify_pkg_async(pkg_path, compute_sha256=config.VERIFY_PKG_HASH)
-    logger.info(f"{pkg_path.name} verificado ({check.size} bytes)")
+    logger.info(f"{pkg_path.name} verified ({check.size} bytes)")
 
     dpi_path = config.DIRECT_PACKAGE_INSTALLER_PATH
     if dpi_path is None:
-        raise FileNotFoundError("DIRECT_PACKAGE_INSTALLER_PATH não está configurado no .env.")
+        raise FileNotFoundError("DIRECT_PACKAGE_INSTALLER_PATH is not configured in .env.")
     if not dpi_path.exists():
-        raise FileNotFoundError(f"Executável do DirectPackageInstaller não encontrado em: {dpi_path}")
+        raise FileNotFoundError(f"DirectPackageInstaller executable not found at: {dpi_path}")
 
     cmd = [
         str(dpi_path),
@@ -71,7 +71,7 @@ async def send_pkg_to_ps4(pkg_path: Path) -> bool:
         "-Proxy", str(pkg_path)
     ]
 
-    logger.info(f"Disparando instalação no PS4: {' '.join(cmd)}")
+    logger.info(f"Triggering installation on PS4: {' '.join(cmd)}")
 
     process = await asyncio.create_subprocess_exec(
         *cmd,
@@ -81,6 +81,6 @@ async def send_pkg_to_ps4(pkg_path: Path) -> bool:
 
     stdout, _ = await process.communicate()
     output_str = stdout.decode("utf-8", errors="replace")
-    logger.info(f"Retorno do DirectPackageInstaller: {output_str}")
+    logger.info(f"DirectPackageInstaller return: {output_str}")
 
     return process.returncode == 0

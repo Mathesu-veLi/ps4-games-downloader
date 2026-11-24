@@ -50,11 +50,11 @@ class ValidateEnvironmentTest(EnvPatchMixin, unittest.TestCase):
             self.patch_config(DIRECT_PACKAGE_INSTALLER_PATH=value)
             problems = main._validate_environment()
             self.assertEqual(len(problems), 1)
-            self.assertIn("DIRECT_PACKAGE_INSTALLER_PATH no .env", problems[0])
+            self.assertIn("DIRECT_PACKAGE_INSTALLER_PATH in .env", problems[0])
 
     def test_ps4_ip_obrigatorio(self):
         self.patch_config(PS4_IP="")
-        self.assertEqual(main._validate_environment(), ["  • PS4_IP não configurado no .env"])
+        self.assertEqual(main._validate_environment(), ["  • PS4_IP not configured in .env"])
 
     def test_token_ausente_ou_de_exemplo(self):
         for token in ("", "seu_token_telegram_aqui"):
@@ -89,7 +89,7 @@ class MainEntryTest(EnvPatchMixin, unittest.TestCase):
 
     def test_ambiente_com_problemas_encerra_com_codigo_1(self):
         with self.assertRaises(SystemExit) as ctx:
-            self.run_main([], problems=["  • faltou algo"])
+            self.run_main([], problems=["  • something missing"])
         self.assertEqual(ctx.exception.code, 1)
 
     def test_sem_argumentos_inicia_o_bot(self):

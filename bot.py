@@ -29,26 +29,26 @@ from telegram_utils import md_escape, safe_edit
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO
 )
-# O httpx registra as URLs completas da API do Telegram, incluindo o token do bot.
+# httpx logs the full Telegram API URLs, including the bot token.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
-# Fila ou estado de instalações pendentes aguardando o PS4 ligar
+# Queue or state of pending installations waiting for PS4 to turn on
 pending_installations = {}
 
-# Eventos de cancelamento de download ativos por user_id
+# Active download cancellation events by user_id
 active_downloads: dict[int, asyncio.Event] = {}
 
-# Fila de pedidos: um jogo por vez
+# Request queue: one game at a time
 job_queue = JobQueue()
 
-# Arquivo de log dedicado para rastrear cliques no botão de cancelar
+# Dedicated log file to track cancel button clicks
 CANCEL_LOG_FILE = Path(__file__).resolve().parent / "cancel_clicks.log"
 
 
 def _log_cancel_click(user_id: int, event_found: bool) -> None:
-    """Registra no arquivo de cancel_clicks.log cada clique no botão Cancelar."""
+    """Logs each Cancel button click in cancel_clicks.log."""
     try:
         from datetime import datetime
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -56,18 +56,18 @@ def _log_cancel_click(user_id: int, event_found: bool) -> None:
         with open(CANCEL_LOG_FILE, "a", encoding="utf-8") as f:
             f.write(line)
     except Exception as e:
-        logger.warning(f"Não foi possível escrever no cancel_clicks.log: {e}")
+        logger.warning(f"Could not write to cancel_clicks.log: {e}")
 
 
-# Comandos do bot: registrados no Telegram (menu "/") e listados na ajuda.
+# Bot commands: registered in Telegram ("/" menu) and listed in help.
 BOT_COMMANDS = [
-    BotCommand("start", "Mostra as instruções"),
-    BotCommand("ajuda", "Lista os comandos"),
-    BotCommand("status", "Status do PS4 e do disco"),
-    BotCommand("fila", "Mostra os pedidos na fila"),
-    BotCommand("cancelar", "Cancela seus pedidos"),
-    BotCommand("espaco", "Espaço livre em disco"),
-    BotCommand("ps4", "Verifica se o PS4 está online"),
+    BotCommand("start", "Shows instructions"),
+    BotCommand("ajuda", "Lists commands"),
+    BotCommand("status", "PS4 and disk status"),
+    BotCommand("fila", "Shows orders in queue"),
+    BotCommand("cancelar", "Cancels your orders"),
+    BotCommand("espaco", "Free disk space"),
+    BotCommand("ps4", "Checks if PS4 is online"),
 ]
 
 
@@ -82,20 +82,20 @@ def is_user_authorized(user_id: int) -> bool:
 
 
 def item_already_downloaded(item_name: str, pkg_names: list[str]) -> bool:
-    """Verifica se já existe um .pkg baixado para este item.
+    """Checks if a .pkg already exists downloaded for this item.
 
-    `pkg_names` são os nomes (em minúsculas) dos .pkg completos da pasta.
+    `pkg_names` are the names (in lowercase) of the full .pkg files in the folder.
     """
     item_lower = item_name.lower()
-    # Para "Jogo Base": qualquer .pkg que não contenha "update" ou "dlc"
+    # For "Jogo Base": any .pkg that does not contain "update" or "dlc"
     if item_lower == "jogo base":
         return any("update" not in n and "dlc" not in n for n in pkg_names)
-    # Para updates: .pkg que contenha "update"
+    # For updates: .pkg that contains "update"
     if "update" in item_lower:
         return any("update" in n for n in pkg_names)
-    # Para DLCs ("DLC 1", "DLC 2"...): o DLC N só conta como baixado quando já
-    # existem pelo menos N .pkg de DLC. Antes, um único .pkg de DLC fazia todos
-    # os DLCs da fila serem pulados.
+    # For DLCs ("DLC 1", "DLC 2"...): DLC N only counts as downloaded when at least
+    # N .pkg files of DLC already exist. Previously, a single DLC .pkg caused all
+    # queue DLCs to be skipped.
     if "dlc" in item_lower:
         dlc_pkgs = [n for n in pkg_names if "dlc" in n]
         match = re.search(r"(\d+)\s*$", item_lower)
@@ -105,44 +105,44 @@ def item_already_downloaded(item_name: str, pkg_names: list[str]) -> bool:
 
 
 async def notify(context: ContextTypes.DEFAULT_TYPE, chat_id: int, text: str) -> None:
-    """Envia uma mensagem nova (que gera notificação no celular, ao contrário de editar)."""
+    """Sends a new message (which generates a phone notification, unlike editing)."""
     try:
         await context.bot.send_message(chat_id=chat_id, text=text, parse_mode="Markdown")
     except Exception as exc:
-        logger.warning(f"Não foi possível enviar a notificação: {exc}")
+        logger.warning(f"Could not send notification: {exc}")
 
 
 def free_space_gb(path: Path) -> int:
-    """Espaço livre, em GB inteiros, no disco onde fica `path` (cria a pasta se preciso)."""
+    """Free space, in whole GB, on the disk where `path` is located (creates the folder if needed)."""
     path.mkdir(parents=True, exist_ok=True)
     return shutil.disk_usage(path).free // (2**30)
 
 
 def low_space_message(free_gb: int) -> str:
     return (
-        f"💾 **Espaço insuficiente:** restam {free_gb} GB livres em `{config.DOWNLOAD_DIR}` "
-        f"e o mínimo configurado é {config.MIN_FREE_SPACE_GB} GB.\n"
-        "Libere espaço e envie o pedido novamente."
+        f"💾 **Insufficient space:** {free_gb} GB free remaining in `{config.DOWNLOAD_DIR}` "
+        f"and the configured minimum is {config.MIN_FREE_SPACE_GB} GB.\n"
+        "Free up space and send the request again."
     )
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     if not is_user_authorized(user.id):
-        await update.message.reply_text("⛔ Você não tem autorização para usar este bot.")
+        await update.message.reply_text("⛔ You are not authorized to use this bot.")
         return
 
     msg = (
-        f"👋 Olá, {user.first_name}!\n\n"
+        f"👋 Hello, {user.first_name}!\n\n"
         "🎮 **PS4 Game Downloader & Installer Bot**\n\n"
-        "Basta me enviar o nome de um jogo de PS4 que você deseja baixar (ex: `Bloodborne`).\n\n"
-        "🔍 Eu pesquisarei no catálogo do seu site\n"
-        f"🧠 Selecionarei a melhor versão com voz/legenda em {md_escape(config.PREFERRED_LANGUAGE)} e servidor Akirabox\n"
-        "🔗 Resolverei o link direto via HTTP\n"
-        f"⬇️ Baixarei em alta velocidade para `{config.DOWNLOAD_DIR}`\n"
-        "📦 Extrairei e removerei os arquivos compactados\n"
-        "🚀 E instalarei diretamente no seu PS4 via DirectPackageInstaller!\n\n"
-        "Comandos disponíveis:\n"
+        "Just send me the name of a PS4 game you want to download (e.g. `Bloodborne`).\n\n"
+        "🔍 I will search your site's catalog\n"
+        f"🧠 I will select the best version with audio/subtitles in {md_escape(config.PREFERRED_LANGUAGE)} and Akirabox server\n"
+        "🔗 I will resolve the direct link via HTTP\n"
+        f"⬇️ I will download at high speed to `{config.DOWNLOAD_DIR}`\n"
+        "📦 I will extract and remove compressed files\n"
+        "🚀 And I will install it directly on your PS4 via DirectPackageInstaller!\n\n"
+        "Available commands:\n"
         f"{commands_help()}"
     )
     await update.message.reply_text(msg, parse_mode="Markdown")
@@ -153,24 +153,24 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_user_authorized(user.id):
         return
 
-    # Checa espaço em disco no HDD
+    # Check disk space on HDD
     hdd_path = config.DOWNLOAD_DIR
     hdd_path.mkdir(parents=True, exist_ok=True)
     total, used, free = shutil.disk_usage(hdd_path)
     free_gb = free // (2**30)
     total_gb = total // (2**30)
 
-    # Checa PS4
+    # Check PS4
     ps4_online = ps4_installer.is_ps4_online()
     ps4_status = "🟢 Online" if ps4_online else "🔴 Offline"
 
     msg = (
-        "📊 **Status do Sistema:**\n\n"
+        "📊 **System Status:**\n\n"
         f"🕹️ **PS4 ({config.PS4_IP}):** {ps4_status}\n"
         f"💻 **PC Host:** {config.PC_IP}\n"
-        f"💾 **Espaço livre em disco:** {free_gb} GB de {total_gb} GB\n"
-        f"📁 **Pasta de Download:** `{config.DOWNLOAD_DIR}`\n"
-        f"🌐 **Site Catálogo:** `https://dlpsgame.com`"
+        f"💾 **Free disk space:** {free_gb} GB of {total_gb} GB\n"
+        f"📁 **Download folder:** `{config.DOWNLOAD_DIR}`\n"
+        f"🌐 **Catalog site:** `https://dlpsgame.com`"
     )
     await update.message.reply_text(msg, parse_mode="Markdown")
 
@@ -182,11 +182,11 @@ async def space_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     free_gb = free_space_gb(config.DOWNLOAD_DIR)
     total_gb = shutil.disk_usage(config.DOWNLOAD_DIR).total // (2**30)
-    enough = "✅" if free_gb >= config.MIN_FREE_SPACE_GB else "⚠️ abaixo do mínimo"
+    enough = "✅" if free_gb >= config.MIN_FREE_SPACE_GB else "⚠️ below the minimum"
     await update.message.reply_text(
-        f"💾 **Espaço em disco:** {free_gb} GB livres de {total_gb} GB {enough}\n"
+        f"💾 **Disk space:** {free_gb} GB free of {total_gb} GB {enough}\n"
         f"📁 `{config.DOWNLOAD_DIR}`\n"
-        f"Mínimo para novos pedidos: {config.MIN_FREE_SPACE_GB} GB",
+        f"Minimum for new requests: {config.MIN_FREE_SPACE_GB} GB",
         parse_mode="Markdown",
     )
 
@@ -197,8 +197,8 @@ async def ps4_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     online = await asyncio.to_thread(ps4_installer.is_ps4_online)
-    status = "🟢 Online" if online else "🔴 Offline ou inacessível"
-    await update.message.reply_text(f"🕹️ **PS4 ({config.PS4_IP or 'IP não configurado'}):** {status}", parse_mode="Markdown")
+    status = "🟢 Online" if online else "🔴 Offline or inaccessible"
+    await update.message.reply_text(f"🕹️ **PS4 ({config.PS4_IP or 'IP not configured'}):** {status}", parse_mode="Markdown")
 
 
 async def queue_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -208,15 +208,15 @@ async def queue_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     jobs = job_queue.jobs()
     if not jobs:
-        await update.message.reply_text("📭 A fila está vazia.")
+        await update.message.reply_text("📭 The queue is empty.")
         return
 
-    lines = ["📋 **Fila de pedidos:**\n"]
+    lines = ["📋 **Request queue:**\n"]
     waiting_number = 0
     for job in jobs:
-        owner = " (seu)" if job.user_id == user.id else ""
+        owner = " (yours)" if job.user_id == user.id else ""
         if job.status == STATUS_RUNNING:
-            lines.append(f"▶️ {md_escape(job.query)}{owner} — em andamento")
+            lines.append(f"▶️ {md_escape(job.query)}{owner} — in progress")
         else:
             waiting_number += 1
             lines.append(f"{waiting_number}. {md_escape(job.query)}{owner}")
@@ -230,27 +230,27 @@ async def cancel_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     result = job_queue.cancel_user(user.id)
     if result.nothing:
-        await update.message.reply_text("ℹ️ Você não tem pedidos em andamento nem na fila.")
+        await update.message.reply_text("ℹ️ You have no requests in progress or in the queue.")
         return
 
-    # Interrompe o download que estiver rodando agora (se já tiver começado)
+    # Interrupts the download that is running now (if it has already started)
     event = active_downloads.get(user.id)
     if event:
         event.set()
 
     parts = []
     if result.running_cancelled:
-        parts.append("o pedido em andamento foi interrompido")
+        parts.append("the request in progress was interrupted")
     if result.waiting_removed:
-        parts.append(f"{result.waiting_removed} pedido(s) saíram da fila")
-    await update.message.reply_text("⏹️ " + " e ".join(parts).capitalize() + ".")
+        parts.append(f"{result.waiting_removed} request(s) left the queue")
+    await update.message.reply_text("⏹️ " + " and ".join(parts).capitalize() + ".")
 
 
 async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Entrada dos pedidos de jogo: coloca na fila e processa um por vez."""
+    """Entry of game requests: queues them and processes one at a time."""
     user = update.effective_user
     if not is_user_authorized(user.id):
-        await update.message.reply_text("⛔ Você não tem autorização para usar este bot.")
+        await update.message.reply_text("⛔ You are not authorized to use this bot.")
         return
 
     query = (update.message.text or "").strip()
@@ -266,16 +266,16 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
     ahead = job_queue.position(job)
     if ahead:
         await update.message.reply_text(
-            f"⏳ `{query}` entrou na fila (posição {ahead}). Use /fila para acompanhar "
-            "ou /cancelar para desistir.",
+            f"⏳ `{query}` entered the queue (position {ahead}). Use /fila to track "
+            "or /cancelar to give up.",
             parse_mode="Markdown",
         )
 
     if not await job_queue.acquire(job):
-        await update.message.reply_text(f"🗑️ `{query}` foi removido da fila.", parse_mode="Markdown")
+        await update.message.reply_text(f"🗑️ `{query}` was removed from the queue.", parse_mode="Markdown")
         return
     try:
-        # Na espera, o pedido da frente pode ter ocupado o disco: confere de novo.
+        # While waiting, the front request may have occupied the disk: check again.
         free_gb = free_space_gb(config.DOWNLOAD_DIR)
         if free_gb < config.MIN_FREE_SPACE_GB:
             await update.message.reply_text(low_space_message(free_gb), parse_mode="Markdown")
@@ -295,74 +295,74 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
     user_info += ")"
 
     glog = GameLogger(query, user_info=user_info)
-    finish_status = "EM ANDAMENTO"
+    finish_status = "IN PROGRESS"
     finish_summary = None
     status_msg = None
 
-    glog.log(f"Solicitação recebida de {user_info}: '{query}'")
+    glog.log(f"Request received from {user_info}: '{query}'")
 
     try:
         status_msg = await update.message.reply_text(
-            f"🔍 Pesquisando `{query}` no catálogo...", parse_mode="Markdown"
+            f"🔍 Searching `{query}` in catalog...", parse_mode="Markdown"
         )
 
-        # 1. Pesquisa jogos
-        glog.section("1. Busca no catálogo")
+        # 1. Search games
+        glog.section("1. Catalog search")
         results = await catalog.search_games(query, limit=3)
         if not results:
-            glog.log(f"Nenhum jogo encontrado para '{query}'.")
-            finish_status = "SEM RESULTADOS"
-            await safe_edit(status_msg, f"❌ Nenhum jogo encontrado para a busca: `{query}`.", parse_mode="Markdown")
+            glog.log(f"No game found for '{query}'.")
+            finish_status = "NO RESULTS"
+            await safe_edit(status_msg, f"❌ No game found for search: `{query}`.", parse_mode="Markdown")
             return
 
-        glog.log_json("Resultados encontrados", results)
+        glog.log_json("Results found", results)
         titles_found = "\n".join(f"• {r['title']}" for r in results)
         await safe_edit(
             status_msg,
-            f"🔍 **{len(results)} candidatos encontrados:**\n{titles_found}\n\n🧠 Comparando edições, idiomas e patches com a LLM...",
+            f"🔍 **{len(results)} candidates found:**\n{titles_found}\n\n🧠 Comparing editions, languages and patches with LLM...",
             parse_mode="Markdown"
         )
 
-        # 2. Obtém conteúdo das páginas candidatas em paralelo
-        glog.section("2. Carregamento das páginas candidatas")
+        # 2. Gets candidate page content in parallel
+        glog.section("2. Loading candidate pages")
         candidate_pages = await asyncio.gather(*[catalog.get_game_page_content(r["url"]) for r in results])
         for page in candidate_pages:
             glog.log(
-                f"Página carregada: {page['title']} ({page['url']}) - "
-                f"{len(page.get('raw_html', ''))} caracteres de HTML"
+                f"Page loaded: {page['title']} ({page['url']}) - "
+                f"{len(page.get('raw_html', ''))} HTML characters"
             )
 
-        # 3. LLM analisa e compara as páginas para selecionar a melhor versão
-        glog.section("3. Análise e escolha da versão pela LLM")
+        # 3. LLM analyzes and compares pages to select best version
+        glog.section("3. Analysis and version choice by LLM")
         parsed = llm_parser.parse_game_candidates(candidate_pages, query)
-        glog.log_json("Versão vencedora retornada pela LLM", parsed)
-        glog.log(f"Resumo: {parsed.title} ({parsed.cusa} - {parsed.region}) | "
-                 f"Update: {parsed.update_title or 'nenhum'}")
+        glog.log_json("Winning version returned by LLM", parsed)
+        glog.log(f"Summary: {parsed.title} ({parsed.cusa} - {parsed.region}) | "
+                 f"Update: {parsed.update_title or 'none'}")
         finish_summary = f"{parsed.title} ({parsed.cusa})"
 
-        audio_str = md_escape(", ".join(parsed.audio_languages)) if parsed.audio_languages else "Não especificado"
-        sub_str = md_escape(", ".join(parsed.subtitle_languages)) if parsed.subtitle_languages else "Não especificado"
+        audio_str = md_escape(", ".join(parsed.audio_languages)) if parsed.audio_languages else "Not specified"
+        sub_str = md_escape(", ".join(parsed.subtitle_languages)) if parsed.subtitle_languages else "Not specified"
 
         summary_text = (
-            f"🎮 **Versão Selecionada:** {md_escape(parsed.title)}\n"
-            f"🆔 **CUSA:** `{parsed.cusa}` | **Região:** {md_escape(parsed.region)}\n"
-            f"🗣️ **Áudio:** {audio_str}\n"
-            f"💬 **Legendas:** {sub_str}\n"
-            f"📦 **Update:** {md_escape(parsed.update_title or 'Update Selecionado')}\n"
+            f"🎮 **Selected Version:** {md_escape(parsed.title)}\n"
+            f"🆔 **CUSA:** `{parsed.cusa}` | **Region:** {md_escape(parsed.region)}\n"
+            f"🗣️ **Audio:** {audio_str}\n"
+            f"💬 **Subtitles:** {sub_str}\n"
+            f"📦 **Update:** {md_escape(parsed.update_title or 'Update Selected')}\n"
         )
 
         await safe_edit(status_msg, summary_text, parse_mode="Markdown")
 
         if job.cancelled:
-            glog.log("Pedido cancelado pelo usuário antes de iniciar os downloads.")
-            finish_status = "CANCELADO_USUARIO"
-            await safe_edit(status_msg, f"{summary_text}\n\n⏹️ **Pedido cancelado.**", parse_mode="Markdown")
+            glog.log("Request cancelled by user before starting downloads.")
+            finish_status = "USER_CANCELLED"
+            await safe_edit(status_msg, f"{summary_text}\n\n⏹️ **Request cancelled.**", parse_mode="Markdown")
             return
 
-        # Prioridade de servidores para download:
-        #   0 = Akirabox (preferido: links diretos estáveis, Turnstile resolvido automaticamente)
-        #   50 = Outros servidores diretos (downloadgameps3, vikingfile, etc.)
-        #   99 = 1fichier (última opção: limite de velocidade, requer aguardar)
+        # Download server priority:
+        #   0 = Akirabox (preferred: stable direct links, Turnstile resolved automatically)
+        #   50 = Other direct servers (downloadgameps3, vikingfile, etc.)
+        #   99 = 1fichier (last option: speed limit, requires waiting)
         _SERVER_PRIORITY = {
             "akirabox": 0,
             "1fichier": 99,
@@ -376,14 +376,14 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
             return 50
 
         def _is_valid_http_url(url: str) -> bool:
-            """Aceita apenas URLs http(s) reais; ignora texto sem link ou placeholders."""
+            """Accepts only real http(s) URLs; ignores text without a link or placeholders."""
             if not url or not isinstance(url, str):
                 return False
             u = url.strip()
             return u.startswith("http://") or u.startswith("https://")
 
         def _server_name(url: str) -> str:
-            """Retorna o nome amigável do servidor de download a partir da URL."""
+            """Returns the friendly name of the download server from the URL."""
             u = url.lower()
             if "akirabox" in u:
                 return "Akirabox"
@@ -399,19 +399,19 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
                 return "MEGA"
             if "uptobox" in u:
                 return "Uptobox"
-            return "outro servidor"
+            return "other server"
 
-        # Diretório exclusivo para este jogo no HDD
+        # Exclusive folder for this game on HDD
         safe_title = "".join(c for c in parsed.title if c.isalnum() or c in (" ", "_", "-")).strip()
         game_dir = config.DOWNLOAD_DIR / safe_title
         game_dir.mkdir(parents=True, exist_ok=True)
 
-        # Verifica quais arquivos já existem na pasta de destino para não baixar novamente
+        # Check which files already exist in destination folder to avoid downloading again
         existing_pkgs = [f for f in game_dir.glob("*.pkg") if f.stat().st_size > 1024]
-        # Arquivos .pkg que têm um correspondente .aria2 indicam download interrompido
-        # (o aria2c não terminou de gravar). Esses não contam como concluídos.
-        # Normaliza os stems removendo ambas as extensões (.aria2 e .pkg) para que
-        # a comparação com o stem do .pkg (que já não tem extensão) funcione.
+        # .pkg files that have a corresponding .aria2 indicate an interrupted download
+        # (aria2c did not finish writing). These do not count as completed.
+        # Normalize stems removing both extensions (.aria2 and .pkg) so that
+        # comparison with the .pkg stem (which has no extension) works.
         incomplete_pkg_stems = set()
         for f in game_dir.glob("*.aria2"):
             name = f.name
@@ -421,7 +421,7 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
                 name = name[:-len(".pkg")]
             incomplete_pkg_stems.add(name.lower())
 
-        # Arquivos .unfinished (downloads interrompidos pelo engine do 1fichier-dl)
+        # .unfinished files (downloads interrupted by the 1fichier-dl engine)
         unfinished_stems = set()
         for f in game_dir.glob("*.unfinished"):
             name = f.name
@@ -437,7 +437,7 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
         def _already_downloaded(item_name: str) -> bool:
             return item_already_downloaded(item_name, existing_pkg_names)
 
-        # Prepara a lista de itens para baixar: (nome, url)
+        # Prepares the list of items to download: (name, url)
         download_queue = []
         already_downloaded_items: list[str] = []
         if parsed.game_base_url and _is_valid_http_url(parsed.game_base_url):
@@ -445,20 +445,20 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
                 download_queue.append(("Jogo Base", parsed.game_base_url))
             else:
                 glog.log(
-                    "Jogo Base já existe na pasta, pulando download.",
+                    "Jogo Base already exists in folder, skipping download.",
                     section="download",
                 )
-                already_downloaded_items.append("Jogo Base [já baixado]")
+                already_downloaded_items.append("Jogo Base [already downloaded]")
         if parsed.update_url and _is_valid_http_url(parsed.update_url):
             update_label = parsed.update_title or "Update"
             if not _already_downloaded(update_label):
                 download_queue.append((update_label, parsed.update_url))
             else:
                 glog.log(
-                    f"{update_label} já existe na pasta, pulando download.",
+                    f"{update_label} already exists in folder, skipping download.",
                     section="download",
                 )
-                already_downloaded_items.append(f"{update_label} [já baixado]")
+                already_downloaded_items.append(f"{update_label} [already downloaded]")
         for idx, dlc_url in enumerate(parsed.dlc_urls, start=1):
             if _is_valid_http_url(dlc_url):
                 dlc_label = f"DLC {idx}"
@@ -466,10 +466,10 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
                     download_queue.append((dlc_label, dlc_url))
                 else:
                     glog.log(
-                        f"{dlc_label} já existe na pasta, pulando download.",
+                        f"{dlc_label} already exists in folder, skipping download.",
                         section="download",
                     )
-                    already_downloaded_items.append(f"{dlc_label} [já baixado]")
+                    already_downloaded_items.append(f"{dlc_label} [already downloaded]")
 
         ordered_pkg_files = []
         failed_items: list[str] = []
@@ -478,51 +478,51 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
 
         if not download_queue:
             if already_downloaded_items:
-                glog.log("Todos os itens já foram baixados anteriormente. Prosseguindo para instalação no PS4.", section="download")
-                # Usa os PKGs já existentes na pasta para instalação direta no PS4
+                glog.log("All items have already been downloaded previously. Proceeding to installation on PS4.", section="download")
+                # Uses PKGs already existing in folder for direct installation on PS4
                 ordered_pkg_files = existing_pkgs[:]
                 glog.log(
-                    f"PKGs encontrados para instalação: {[p.name for p in ordered_pkg_files]}",
+                    f"PKGs found for installation: {[p.name for p in ordered_pkg_files]}",
                     section="download",
                 )
             else:
-                glog.log("A LLM não retornou nenhum link de download válido para esta versão.")
-                finish_status = "SEM LINKS"
-                await safe_edit(status_msg, "❌ Nenhum link de download pôde ser extraído para esta versão.")
+                glog.log("The LLM did not return any valid download link for this version.")
+                finish_status = "NO LINKS"
+                await safe_edit(status_msg, "❌ No download link could be extracted for this version.")
                 return
 
-        # Adiciona itens já baixados ao histórico de concluídos
+        # Adds already downloaded items to completed history
         for already_item in already_downloaded_items:
             completed_items.append(already_item)
 
         if download_queue:
-            # Ordena por prioridade de servidor (Akirabox primeiro, 1file por último)
+            # Sorts by server priority (Akirabox first, 1fichier last)
             download_queue.sort(key=lambda item: _server_priority(item[1]))
 
-            # Remove URLs duplicadas (a LLM e a extração da página costumam retornar
-            # o mesmo espelho; antes o mesmo arquivo era baixado várias vezes).
+            # Remove duplicate URLs (LLM and page extraction often return
+            # the same mirror; before the same file was downloaded several times).
             deduped_queue = []
             seen_queue_urls: set[str] = set()
             for item_name, url in download_queue:
                 key = url.rstrip("/")
                 if key in seen_queue_urls:
-                    glog.log(f"Espelho duplicado ignorado: {url}", section="download")
+                    glog.log(f"Duplicate mirror ignored: {url}", section="download")
                     continue
                 seen_queue_urls.add(key)
                 deduped_queue.append((item_name, url))
             download_queue = deduped_queue
 
-            # Pastas do Akirabox contêm vários arquivos (/file). Expande cada uma em
-            # itens separados; tratá-las como um único link resultava em 404.
+            # Akirabox folders contain multiple files (/file). Expand each one into
+            # separate items; treating them as a single link resulted in 404.
             expanded_queue = []
             for item_name, raw_url in download_queue:
                 if "akirabox" in raw_url.lower() and "/folder" in raw_url.lower():
-                    glog.log(f"Expandindo pasta Akirabox: {raw_url}", section="download")
+                    glog.log(f"Expanding Akirabox folder: {raw_url}", section="download")
                     try:
                         folder_files = await resolver.resolve_akirabox_folder(raw_url)
                     except Exception as exc:
                         glog.log(
-                            f"Falha ao expandir pasta Akirabox {raw_url}: {exc}",
+                            f"Failed to expand Akirabox folder {raw_url}: {exc}",
                             section="download", level="WARNING",
                         )
                         expanded_queue.append((item_name, raw_url))
@@ -533,54 +533,54 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
                     expanded_queue.append((item_name, raw_url))
             download_queue = expanded_queue
 
-            glog.section("4. Resolução de links e downloads")
+            glog.section("4. Link resolution and downloads")
             glog.log_json(
-                "Fila de downloads",
+                "Download queue",
                 [{"item": item_name, "url": url} for item_name, url in download_queue],
             )
-            glog.log(f"Pasta de destino: {game_dir}")
+            glog.log(f"Destination folder: {game_dir}")
 
-            # Mostra a fila de download na mensagem do Telegram
-            # Só exibe "Iniciando resolução..." se houver itens para baixar
+            # Shows the download queue in the Telegram message
+            # Only displays "Starting resolution..." if there are items to download
             if download_queue:
-                summary_text += "\n⏳ Iniciando resolução de links e download...\n\n📋 **Fila de Download:**\n"
+                summary_text += "\n⏳ Starting link resolution and download...\n\n📋 **Download Queue:**\n"
                 for item_name, url in download_queue:
                     server = _server_name(url)
                     summary_text += f"• {md_escape(f'{item_name} [{server}]')}\n"
                 await safe_edit(status_msg, summary_text, parse_mode="Markdown")
 
-        # 4. Processa cada arquivo da fila
+        # 4. Processes each file in the queue
         for item_name, raw_url in download_queue:
-            # Se um download anterior foi cancelado, para a fila inteira
+            # If a previous download was cancelled, stop the entire queue
             if job.cancelled:
                 download_cancelled = True
             if download_cancelled:
                 break
 
             server = _server_name(raw_url)
-            glog.log(f"Processando item: {item_name} [{server}]", section="download")
-            glog.log(f"URL original: {raw_url}", section="download")
+            glog.log(f"Processing item: {item_name} [{server}]", section="download")
+            glog.log(f"Original URL: {raw_url}", section="download")
 
-            # Histórico de itens já concluídos
+            # History of already completed items
             history = ""
             if completed_items:
-                history = "\n".join(f"✓ Concluído: {md_escape(c)}" for c in completed_items) + "\n\n"
+                history = "\n".join(f"✓ Completed: {md_escape(c)}" for c in completed_items) + "\n\n"
 
-            # Evento de cancelamento para este download
+            # Cancellation event for this download
             cancel_event = asyncio.Event()
             active_downloads[user.id] = cancel_event
             cancel_markup = InlineKeyboardMarkup(
-                [[InlineKeyboardButton("❌ Cancelar download", callback_data=f"cancel_download_{user.id}")]]
+                [[InlineKeyboardButton("❌ Cancel download", callback_data=f"cancel_download_{user.id}")]]
             )
 
-            # Callback de atualização do progresso no Telegram
+            # Callback to update progress in Telegram
             async def on_progress(percent, speed, eta, downloaded, total, tool_name="aria2c"):
                 text = (
                     f"{summary_text}\n\n"
                     f"{history}"
-                    f"⬇️ **Baixando {md_escape(item_name)}** [{server}] ({tool_name}):\n"
-                    f"📊 Progresso: `{percent}%` ({downloaded} / {total})\n"
-                    f"⚡ Velocidade: `{speed}` | ⏳ Restante: `{eta}`"
+                    f"⬇️ **Downloading {md_escape(item_name)}** [{server}] ({tool_name}):\n"
+                    f"📊 Progress: `{percent}%` ({downloaded} / {total})\n"
+                    f"⚡ Speed: `{speed}` | Remaining: `{eta}`"
                 )
                 await safe_edit(status_msg, text, parse_mode="Markdown", reply_markup=cancel_markup)
 
@@ -597,10 +597,10 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
                 )
             except item_downloader.ItemDownloadError as e:
                 download_error = str(e)
-                glog.log(f"Falha no download de {item_name}: {e}", section="download", level="ERROR")
+                glog.log(f"Download failure of {item_name}: {e}", section="download", level="ERROR")
                 if "cancelado" in download_error.lower():
                     download_cancelled = True
-                    glog.log("Download cancelado pelo usuário; parando a fila.", section="download")
+                    glog.log("Download cancelled by user; stopping queue.", section="download")
             finally:
                 active_downloads.pop(user.id, None)
 
@@ -612,69 +612,69 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
                 continue
 
             size_mb = downloaded_path.stat().st_size / (2**20) if downloaded_path.exists() else 0
-            glog.log(f"Download concluído: {downloaded_path} ({size_mb:.1f} MB)", section="download")
+            glog.log(f"Download completed: {downloaded_path} ({size_mb:.1f} MB)", section="download")
             real_name = downloaded_path.stem if downloaded_path else item_name
             completed_items.append(f"{item_name} - {real_name} [{server}]")
 
-            # Limpa arquivos .unfinished restantes do 1fichier-dl após sucesso
+            # Remove remaining .unfinished files from 1fichier-dl after success
             for unfinished in game_dir.glob("*.unfinished"):
                 try:
                     unfinished.unlink()
-                    glog.log(f"Arquivo .unfinished removido: {unfinished.name}", section="download")
+                    glog.log(f".unfinished file removed: {unfinished.name}", section="download")
                 except Exception:
                     pass
 
-            # Extração e limpeza de RARs se necessário
+            # Extraction and cleanup of RARs if necessary
             await safe_edit(
                 status_msg,
-                f"{summary_text}\n\n{history}📦 Processando/extraindo **{md_escape(item_name)}** [{server}]...",
+                f"{summary_text}\n\n{history}📦 Processing/extracting **{md_escape(item_name)}** [{server}]...",
                 parse_mode="Markdown"
             )
             pkgs = await extractor.extract_and_cleanup(downloaded_path, parsed.archive_password)
             ordered_pkg_files.extend(pkgs)
-            glog.log(f"PKGs prontos ({item_name}): {[p.name for p in pkgs]}", section="extração")
+            glog.log(f"PKGs ready ({item_name}): {[p.name for p in pkgs]}", section="extraction")
 
-        # Relatório de itens que falharam
+        # Report items that failed
         if failed_items:
-            glog.log(f"Itens que falharam: {failed_items}", section="download", level="WARN")
+            glog.log(f"Failed items: {failed_items}", section="download", level="WARN")
 
         if not ordered_pkg_files:
-            glog.log("Nenhum arquivo pôde ser baixado.", section="download", level="ERROR")
+            glog.log("No file could be downloaded.", section="download", level="ERROR")
             failed_detail = "\n".join(f"• {md_escape(item)}" for item in failed_items)
             await safe_edit(
                 status_msg,
-                f"{summary_text}\n\n❌ **Não foi possível baixar nenhum arquivo.**\n"
-                f"Motivos:\n{failed_detail}\n\n"
-                "Tente novamente mais tarde ou escolha outro jogo.",
+                f"{summary_text}\n\n❌ **It was not possible to download any file.**\n"
+                f"Reasons:\n{failed_detail}\n\n"
+                "Try again later or choose another game.",
                 parse_mode="Markdown"
             )
-            finish_status = "FALHOU_DOWNLOAD"
+            finish_status = "DOWNLOAD_FAILED"
             return
 
-        # Se o download foi cancelado pelo usuário, não prossegue para instalação
+        # If download was cancelled by user, do not proceed to installation
         if download_cancelled:
-            glog.log("Download cancelado pelo usuário; instalação no PS4 ignorada.", section="download")
+            glog.log("Download cancelled by user; PS4 installation ignored.", section="download")
             await safe_edit(
                 status_msg,
-                f"{summary_text}\n\n⏹️ **Download cancelado pelo usuário.**\n\n"
-                "O processo foi interrompido. Você pode tentar novamente com outro jogo.",
+                f"{summary_text}\n\n⏹️ **Download cancelled by user.**\n\n"
+                "The process was interrupted. You can try again with another game.",
                 parse_mode="Markdown",
             )
-            finish_status = "CANCELADO_USUARIO"
+            finish_status = "USER_CANCELLED"
             return
 
-        failed_note = f"\n⚠️ Falharam: {len(failed_items)} item(ns)." if failed_items else ""
+        failed_note = f"\n⚠️ Failed: {len(failed_items)} item(s)." if failed_items else ""
         await notify(
             context,
             update.effective_chat.id,
-            f"✅ Download de *{md_escape(parsed.title)}* finalizado.{failed_note}",
+            f"✅ Download of *{md_escape(parsed.title)}* completed.{failed_note}",
         )
 
-        # 5. Instalação no PS4
-        glog.section("5. Instalação no PS4")
+        # 5. Installation on PS4
+        glog.section("5. Installation on PS4")
         await safe_edit(
             status_msg,
-            f"{summary_text}\n\n✅ Todos os arquivos foram baixados e extraídos!\n🕹️ Verificando conexão com o PS4...",
+            f"{summary_text}\n\n✅ All files have been downloaded and extracted!\n🕹️ Checking connection with PS4...",
             parse_mode="Markdown"
         )
 
@@ -682,36 +682,36 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
         glog.log(f"PS4 online: {ps4_online}")
 
         if not ps4_online:
-            glog.log("PS4 offline. Instalação pendente; pacotes prontos no HDD.", section="ps4")
+            glog.log("PS4 offline. Installation pending; packages ready on HDD.", section="ps4")
             pending_installations[user.id] = {
                 "pkgs": ordered_pkg_files,
                 "game_title": parsed.title,
                 "log_path": str(glog.filepath),
             }
-            keyboard = [[InlineKeyboardButton("🎮 Já liguei o PS4, instalar agora!", callback_data=f"install_{user.id}")]]
+            keyboard = [[InlineKeyboardButton("🎮 I already turned on the PS4, install now!", callback_data=f"install_{user.id}")]]
             reply_markup = InlineKeyboardMarkup(keyboard)
-            finish_status = "AGUARDANDO PS4"
+            finish_status = "WAITING_FOR_PS4"
             await safe_edit(
                 status_msg,
                 f"{summary_text}\n\n"
-                f"⚠️ **O PS4 ({config.PS4_IP}) está desligado ou inacessível no momento.**\n\n"
-                f"Os arquivos `.pkg` estão salvos e prontos em:\n`{game_dir}`\n\n"
-                "Ligue o console e abra o DirectPackageInstaller/RemotePKGInstaller no PS4, depois clique no botão abaixo para prosseguir:",
+                f"⚠️ **The PS4 ({config.PS4_IP}) is turned off or inaccessible at the moment.**\n\n"
+                f"The `.pkg` files are saved and ready in:\n`{game_dir}`\n\n"
+                "Turn on the console and open DirectPackageInstaller/RemotePKGInstaller on PS4, then click the button below to proceed:",
                 parse_mode="Markdown",
                 reply_markup=reply_markup
             )
             return
 
-        # Se o PS4 já estiver ligado, inicia o envio
+        # If PS4 is already on, start sending
         await run_ps4_installation(status_msg, ordered_pkg_files, parsed.title, glog=glog)
-        finish_status = "INSTALAÇÃO DISPARADA"
+        finish_status = "INSTALLATION_TRIGGERED"
 
     except Exception as e:
-        finish_status = "FALHOU"
+        finish_status = "FAILED"
         glog.log_error("bot", e)
-        logger.exception("Erro durante processamento do jogo")
+        logger.exception("Error during game processing")
         if status_msg:
-            await safe_edit(status_msg, f"❌ Ocorreu um erro: `{str(e).replace(chr(96), chr(39))}`", parse_mode="Markdown")
+            await safe_edit(status_msg, f"❌ An error occurred: `{str(e).replace(chr(96), chr(39))}`", parse_mode="Markdown")
 
     finally:
         glog.finish(status=finish_status, summary=finish_summary)
@@ -723,51 +723,51 @@ async def run_ps4_installation(
     game_title: str,
     glog: GameLogger | None = None,
 ):
-    """Envia todos os PKGs em ordem para o PS4."""
+    """Sends all PKGs in order to the PS4."""
     if glog:
-        glog.section(f"Envio dos PKGs para o PS4: {game_title}")
-        glog.log_json("Arquivos que serão enviados", [str(p) for p in pkgs], section="ps4")
+        glog.section(f"Sending PKGs to PS4: {game_title}")
+        glog.log_json("Files to be sent", [str(p) for p in pkgs], section="ps4")
 
     for idx, pkg in enumerate(pkgs, start=1):
         if glog:
             size_mb = pkg.stat().st_size / (2**20) if pkg.exists() else 0
-            glog.log(f"Enviando {idx}/{len(pkgs)}: {pkg.name} ({size_mb:.1f} MB)", section="ps4")
+            glog.log(f"Sending {idx}/{len(pkgs)}: {pkg.name} ({size_mb:.1f} MB)", section="ps4")
 
         await safe_edit(
             status_msg,
-            f"🚀 **Enviando para o PS4 ({idx}/{len(pkgs)}):**\n`{pkg.name}`\n\nAguarde...",
+            f"🚀 **Sending to PS4 ({idx}/{len(pkgs)}):**\n`{pkg.name}`\n\nWait...",
             parse_mode="Markdown"
         )
         try:
             success = await ps4_installer.send_pkg_to_ps4(pkg)
         except PkgVerificationError as exc:
             if glog:
-                glog.log(f"Verificação do .pkg falhou: {exc}", section="ps4")
+                glog.log(f"PKG verification failed: {exc}", section="ps4")
             await safe_edit(
                 status_msg,
-                f"❌ **O arquivo não passou na verificação e não foi enviado ao PS4:**\n`{md_escape(str(exc))}`\n\n"
-                "Apague o arquivo da pasta do jogo e peça o download novamente.",
+                f"❌ **The file did not pass verification and was not sent to PS4:**\n`{md_escape(str(exc))}`\n\n"
+                "Delete the file from the game folder and request download again.",
                 parse_mode="Markdown"
             )
             return
         if glog:
-            glog.log(f"Resultado do envio de {pkg.name}: {'sucesso' if success else 'aviso/erro'}", section="ps4")
+            glog.log(f"Send result for {pkg.name}: {'success' if success else 'warning/error'}", section="ps4")
         if not success:
             await safe_edit(
                 status_msg,
-                f"⚠️ O DirectPackageInstaller retornou um aviso ao enviar `{pkg.name}`. Verifique a tela do PS4.",
+                f"⚠️ DirectPackageInstaller returned a warning when sending `{pkg.name}`. Check the PS4 screen.",
                 parse_mode="Markdown"
             )
             await asyncio.sleep(2)
 
     if glog:
-        glog.log(f"Todos os {len(pkgs)} PKGs foram transmitidos para o PS4.", section="ps4")
+        glog.log(f"All {len(pkgs)} PKGs were transmitted to the PS4.", section="ps4")
 
     await safe_edit(
         status_msg,
-        "🎉 **Instalação disparada com sucesso!**\n\n"
-        f"O jogo **{game_title}** ({len(pkgs)} arquivos) foi transmitido para o PS4.\n"
-        "Acompanhe o término da instalação na tela de downloads do console.",
+        "🎉 **Installation triggered successfully!**\n\n"
+        f"The game **{game_title}** ({len(pkgs)} files) was transmitted to PS4.\n"
+        "Track installation completion on the console download screen.",
         parse_mode="Markdown"
     )
 
@@ -777,9 +777,9 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
     await query.answer()
 
     data = query.data
-    logger.info(f"Callback recebido: {data} de user {query.from_user.id if query.from_user else 'desconhecido'}")
+    logger.info(f"Callback received: {data} from user {query.from_user.id if query.from_user else 'unknown'}")
 
-    # Cancelar download em andamento
+    # Cancel download in progress
     if data.startswith("cancel_download_"):
         user_id = int(data.split("_")[2])
         cancel_event = active_downloads.get(user_id)
@@ -788,13 +788,13 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
         if cancel_event:
             cancel_event.set()
             await query.edit_message_text(
-                "⏹️ **Download cancelado pelo usuário.**\n\n"
-                "O processo de download foi interrompido. Você pode tentar novamente com outro jogo.",
+                "⏹️ **Download cancelled by user.**\n\n"
+                "The download process was interrupted. You can try again with another game.",
                 parse_mode="Markdown"
             )
         else:
             await query.edit_message_text(
-                "⚠️ Nenhum download ativo para cancelar."
+                "⚠️ No active download to cancel."
             )
         return
 
@@ -803,21 +803,21 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
         pending = pending_installations.get(user_id)
 
         if not pending:
-            await query.edit_message_text("Nenhuma instalação pendente encontrada.")
+            await query.edit_message_text("No pending installation found.")
             return
 
         if isinstance(pending, dict):
             pkgs = pending.get("pkgs") or []
-            game_title = pending.get("game_title") or "Jogo Selecionado"
+            game_title = pending.get("game_title") or "Selected Game"
             log_path = pending.get("log_path")
         else:
-            # Compatibilidade com instalações pendentes no formato antigo (lista).
+            # Compatibility with pending installations in old format (list).
             pkgs = pending
-            game_title = "Jogo Selecionado"
+            game_title = "Selected Game"
             log_path = None
 
         if not pkgs:
-            await query.edit_message_text("Nenhuma instalação pendente encontrada.")
+            await query.edit_message_text("No pending installation found.")
             return
 
         user = query.from_user
@@ -825,23 +825,23 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
         glog = (
             GameLogger.resume(log_path, user_info=user_info)
             if log_path
-            else GameLogger(f"instalacao-{game_title}", user_info=user_info)
+            else GameLogger(f"installation-{game_title}", user_info=user_info)
         )
-        finish_status = "FALHOU"
+        finish_status = "FAILED"
 
         try:
-            glog.log(f"Botão de instalação acionado por {user_info}.", section="callback")
+            glog.log(f"Installation button triggered by {user_info}.", section="callback")
             if not ps4_installer.is_ps4_online():
-                glog.log("PS4 continua inacessível; instalação não iniciada.", section="callback")
+                glog.log("PS4 still inaccessible; installation not started.", section="callback")
                 finish_status = "PS4 OFFLINE"
                 await query.edit_message_text(
-                    "❌ O PS4 continua inacessível na rede local. Verifique se o cabo/Wi-Fi está conectado e tente novamente."
+                    "❌ The PS4 is still inaccessible on the local network. Check if the cable/Wi-Fi is connected and try again."
                 )
                 return
 
             await run_ps4_installation(query.message, pkgs, game_title, glog=glog)
             pending_installations.pop(user_id, None)
-            finish_status = "INSTALAÇÃO DISPARADA"
+            finish_status = "INSTALLATION_TRIGGERED"
         except Exception as e:
             glog.log_error("callback-install", e)
             raise
@@ -850,27 +850,27 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
 
 
 async def post_init(app) -> None:
-    """Registra os comandos no Telegram para aparecerem no menu "/" do chat."""
+    """Registers commands in Telegram to appear in the chat "/" menu."""
     try:
         await app.bot.set_my_commands(BOT_COMMANDS)
     except Exception as exc:
-        logger.warning(f"Não foi possível registrar os comandos no Telegram: {exc}")
+        logger.warning(f"Could not register commands in Telegram: {exc}")
 
 
 def main():
     if not config.TELEGRAM_BOT_TOKEN or config.TELEGRAM_BOT_TOKEN == "seu_token_telegram_aqui":
-        print("ERRO: TELEGRAM_BOT_TOKEN não está preenchido no seu arquivo .env!")
-        print(f"Edite o arquivo {config.BASE_DIR / '.env'} com suas credenciais.")
+        print("ERROR: TELEGRAM_BOT_TOKEN is not filled in your .env file!")
+        print(f"Edit the file {config.BASE_DIR / '.env'} with your credentials.")
         return
 
     if not config.TELEGRAM_ALLOWED_USERS:
         logger.warning(
-            "TELEGRAM_ALLOWED_USERS está vazio: qualquer pessoa que encontrar o bot "
-            "poderá baixar e instalar jogos. Preencha os IDs autorizados no .env."
+            "TELEGRAM_ALLOWED_USERS is empty: anyone who finds the bot "
+            "will be able to download and install games. Fill in authorized IDs in .env."
         )
 
-    # concurrent_updates: sem isso o bot só trata a próxima mensagem/botão quando o
-    # download atual termina, e /fila, /cancelar e o botão de cancelar não funcionam.
+    # concurrent_updates: without this the bot only handles the next message/button when the
+    # current download ends, and /fila, /cancelar and the cancel button do not work.
     app = ApplicationBuilder().token(config.TELEGRAM_BOT_TOKEN).concurrent_updates(True).post_init(post_init).build()
 
     app.add_handler(CommandHandler("start", start_command))
@@ -884,7 +884,7 @@ def main():
     app.add_handler(CallbackQueryHandler(button_callback_handler))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_game_request))
 
-    print("🤖 Bot Telegram iniciado com sucesso! Pressione Ctrl+C para parar.")
+    print("🤖 Telegram bot started successfully! Press Ctrl+C to stop.")
     app.run_polling()
 
 

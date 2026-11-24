@@ -32,22 +32,22 @@ class VerifyPkgTest(unittest.TestCase):
 
     def test_marcador_aria2_indica_download_incompleto(self):
         (self.dir / "jogo.pkg.aria2").write_bytes(b"x")
-        with self.assertRaisesRegex(PkgVerificationError, "incompleto"):
+        with self.assertRaisesRegex(PkgVerificationError, "incomplete"):
             pkg_verify.verify_pkg(self.pkg)
 
     def test_marcador_unfinished_indica_download_incompleto(self):
         (self.dir / "jogo.pkg.unfinished").write_bytes(b"x")
-        with self.assertRaisesRegex(PkgVerificationError, "incompleto"):
+        with self.assertRaisesRegex(PkgVerificationError, "incomplete"):
             pkg_verify.verify_pkg(self.pkg)
 
     def test_arquivo_pequeno_demais(self):
         self.pkg.write_bytes(PKG_MAGIC + b"0")
-        with self.assertRaisesRegex(PkgVerificationError, "pequeno"):
+        with self.assertRaisesRegex(PkgVerificationError, "too small"):
             pkg_verify.verify_pkg(self.pkg)
 
     def test_cabecalho_invalido(self):
         self.pkg.write_bytes(b"<html>" + b"\0" * pkg_verify.MIN_PKG_SIZE)
-        with self.assertRaisesRegex(PkgVerificationError, "cabeçalho"):
+        with self.assertRaisesRegex(PkgVerificationError, "invalid header"):
             pkg_verify.verify_pkg(self.pkg)
 
     def test_hash_esperado_correto(self):

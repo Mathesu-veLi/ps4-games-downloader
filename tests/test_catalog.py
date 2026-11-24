@@ -13,7 +13,7 @@ import catalog  # noqa: E402
 
 
 def search_page(*items):
-    """HTML mínimo de uma página de busca com os títulos/URLs informados."""
+    """Minimal HTML of a search page with the informed titles/URLs."""
     posts = "".join(
         f'<h2 class="post-title"><a href="{url}">{title}</a></h2>' for title, url in items
     )
@@ -62,7 +62,7 @@ class SecureDataTest(unittest.TestCase):
 
     def test_payload_invalido_nao_quebra(self):
         soup = BeautifulSoup('<div class="secure-data" data-payload="@@@"></div>', "html.parser")
-        catalog._decode_secure_data_elements(soup)  # não deve lançar
+        catalog._decode_secure_data_elements(soup)  # should not raise
         self.assertIsNone(soup.find("a"))
 
 
@@ -129,11 +129,11 @@ class GamePageContentTest(unittest.TestCase):
         self.assertEqual(page["url"], "https://dlpsgame.com/bloodborne-ps4/")
 
     def test_sem_corpo_usa_a_pagina_inteira(self):
-        html = "<html><head><title>Jogo X</title></head><body><p>conteudo</p></body></html>"
+        html = "<html><head><title>Game X</title></head><body><p>content</p></body></html>"
         with mock.patch.object(catalog, "_fetch_html", mock.AsyncMock(return_value=html)):
             page = run(catalog.get_game_page_content("https://x.test/"))
-        self.assertEqual(page["title"], "Jogo X")
-        self.assertIn("conteudo", page["content_html"])
+        self.assertEqual(page["title"], "Game X")
+        self.assertIn("content", page["content_html"])
 
 
 class FetchHtmlTest(unittest.TestCase):

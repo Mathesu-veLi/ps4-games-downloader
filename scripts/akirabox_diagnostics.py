@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Diagnostica o que o servidor responde a cada combinação de cliente/cabeçalhos.
+"""Diagnoses what the server responds to each client/header combination.
 
-Resolve um link do Akirabox (ou usa --direct-url) e testa, só até a primeira resposta,
-variações de ferramenta (curl/aria2c), User-Agent, cookies e Accept. Nenhum arquivo
-grande é baixado: o curl aborta ao receber os cabeçalhos e o aria2c é interrompido
-após alguns segundos. Tokens e valores de cookie não são impressos.
+Resolves an Akirabox link (or uses --direct-url) and tests, only until the first response,
+tool variations (curl/aria2c), User-Agent, cookies and Accept. No large file
+is downloaded: curl aborts upon receiving headers and aria2c is interrupted
+after a few seconds. Tokens and cookie values are not printed.
 
-Uso:
-    python scripts/diagnostico_akirabox.py "<URL da página do Akirabox>" \\
-        --browser-ua "<navigator.userAgent do Zen>"
-    python scripts/diagnostico_akirabox.py --direct-url "<link direto>" [--cookie nome=valor]
+Usage:
+    python scripts/akirabox_diagnostics.py "<Akirabox page URL>" \\
+        --browser-ua "<navigator.userAgent from Zen>"
+    python scripts/akirabox_diagnostics.py --direct-url "<direct link>" [--cookie name=value]
 """
 import argparse
 import asyncio
@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import downloader  # noqa: E402
 
 ARIA2_ACCEPT = "*/*,application/metalink4+xml,application/metalink+xml"
-ARIA2_SECONDS = 8  # se o aria2c segue rodando depois disso, o servidor o aceitou
+ARIA2_SECONDS = 8  # if aria2c keeps running after this, the server accepted it
 
 
 async def run(cmd: list[str], timeout: float):
@@ -50,11 +50,11 @@ async def curl_case(url, referer, ua, cookies, accept) -> str:
         cmd += ["-H", "Cookie: " + "; ".join(f"{k}={v}" for k, v in cookies.items())]
     code, out = await run(cmd + [url], 45)
     match = re.search(r"STATUS:(\d+)", out or "")
-    return f"HTTP {match.group(1)}" if match else f"sem resposta (curl saiu com {code})"
+    return f"HTTP {match.group(1)}" if match else f"no response (curl exited with {code})"
 
 
 async def aria2_case(cmd: list[str]) -> str:
-    """Roda o aria2c por poucos segundos; se seguir rodando, o servidor o aceitou."""
+    """Runs aria2c for a few seconds; if it keeps running, the server accepted it."""
     process = await asyncio.create_subprocess_exec(
         *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         env=downloader._aria2_env(),
@@ -77,20 +77,20 @@ async def aria2_case(cmd: list[str]) -> str:
         await process.wait()
         detail = re.search(r"CN:(\d+).*?DL:(\S+)", progress)
         extra = f" - {detail.group(1)} conexões, {detail.group(2)}/s" if detail else ""
-        return "aceito (o download começou; interrompido pelo diagnóstico)" + extra
+        return "accepted (download started; interrupted by diagnosis)" + extra
     await process.wait()
     status = downloader.STATUS_REGEX.search("\n".join(lines))
     if status:
-        return f"HTTP {status.group(1)} (aria2c saiu com código {process.returncode})"
-    return "concluído" if process.returncode == 0 else f"falhou sem status HTTP (código {process.returncode})"
+        return f"HTTP {status.group(1)} (aria2c exited with code {process.returncode})"
+    return "completed" if process.returncode == 0 else f"failed without HTTP status (code {process.returncode})"
 
 
 def aria2_cmd(url, tmp, referer, ua, cookies, browser_like: bool) -> list[str]:
-    if browser_like:  # exatamente o que o downloader do projeto envia hoje
+    if browser_like:  # exactly what the project downloader sends today
         cmd = downloader._build_aria2c_cmd(url, Path(tmp), "diag.bin", 8, 8, referer, cookies)
         cmd = [f"--user-agent={ua}" if a.startswith("--user-agent=") else a for a in cmd]
         return cmd[:-1] + ["--max-tries=1", "--timeout=20", "--summary-interval=1", cmd[-1]]
-    cmd = [  # aria2c "de fábrica": Accept de metalink + Want-Digest
+    cmd = [  # stock aria2c: metalink Accept + Want-Digest
         "aria2c", "-d", tmp, "-o", "diag.bin", "-x", "8", "-s", "8", "--max-tries=1",
         "--connect-timeout=15", "--timeout=20", "--console-log-level=notice",
         "--enable-color=false", "--summary-interval=1", "--file-allocation=none",
@@ -103,42 +103,42 @@ def aria2_cmd(url, tmp, referer, ua, cookies, browser_like: bool) -> list[str]:
 
 async def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("page_url", nargs="?", help="URL da página do Akirabox (resolvida no navegador)")
-    parser.add_argument("--direct-url", help="usa este link direto em vez de resolver a página")
-    parser.add_argument("--cookie", action="append", default=[], metavar="NOME=VALOR",
-                        help="cookie extra para o modo --direct-url (repetível)")
-    parser.add_argument("--browser-ua", help="User-Agent real do navegador (navigator.userAgent)")
+    parser.add_argument("page_url", nargs="?", help="URL of the Akirabox page (resolved in browser)")
+    parser.add_argument("--direct-url", help="use this direct link instead of resolving the page")
+    parser.add_argument("--cookie", action="append", default=[], metavar="NAME=VALUE",
+                        help="extra cookie for --direct-url mode (repeatable)")
+    parser.add_argument("--browser-ua", help="Real browser User-Agent (navigator.userAgent)")
     args = parser.parse_args()
     if not args.page_url and not args.direct_url:
-        parser.error("informe a URL da página ou --direct-url")
+        parser.error("provide the page URL or --direct-url")
     for tool in ("curl", "aria2c"):
         if not shutil.which(tool):
-            sys.exit(f"{tool} não encontrado no PATH")
+            sys.exit(f"{tool} not found in PATH")
 
     if args.direct_url:
         url = args.direct_url
         cookies = dict(c.split("=", 1) for c in args.cookie if "=" in c)
     else:
-        import resolver  # só aqui: exige automação de navegador
-        resolved = (await resolver.resolve_download_urls(args.page_url, target_dir=None, custom_filename="arquivo"))[0]
+        import resolver  # only here: requires browser automation
+        resolved = (await resolver.resolve_download_urls(args.page_url, target_dir=None, custom_filename="file"))[0]
         url, cookies = resolved.url, dict(resolved.cookies or {})
 
     referer = downloader._referer_for(url)
     print(f"Link: {downloader.mask_url(url)}")
-    print(f"Cookies recebidos do navegador: {', '.join(cookies) or 'nenhum'}")
-    print(f"User-Agent do projeto: {downloader.USER_AGENT}")
-    print(f"User-Agent do navegador: {args.browser_ua or '(não informado)'}\n")
+    print(f"Cookies received from browser: {', '.join(cookies) or 'none'}")
+    print(f"Project User-Agent: {downloader.USER_AGENT}")
+    print(f"Browser User-Agent: {args.browser_ua or '(not provided)'}\n")
 
     fixed = downloader.USER_AGENT
     cases = [
-        ("curl | UA do projeto | com cookies", curl_case(url, referer, fixed, cookies, "*/*")),
-        ("curl | UA do projeto | sem cookies", curl_case(url, referer, fixed, {}, "*/*")),
-        ("curl | UA do projeto | Accept de metalink", curl_case(url, referer, fixed, cookies, ARIA2_ACCEPT)),
+        ("curl | project UA | with cookies", curl_case(url, referer, fixed, cookies, "*/*")),
+        ("curl | project UA | without cookies", curl_case(url, referer, fixed, {}, "*/*")),
+        ("curl | project UA | metalink Accept", curl_case(url, referer, fixed, cookies, ARIA2_ACCEPT)),
     ]
     if args.browser_ua:
         cases += [
-            ("curl | UA do navegador | com cookies", curl_case(url, referer, args.browser_ua, cookies, "*/*")),
-            ("curl | UA do navegador | sem cookies", curl_case(url, referer, args.browser_ua, {}, "*/*")),
+            ("curl | browser UA | with cookies", curl_case(url, referer, args.browser_ua, cookies, "*/*")),
+            ("curl | browser UA | without cookies", curl_case(url, referer, args.browser_ua, {}, "*/*")),
         ]
     results = []
     for label, coro in cases:
@@ -147,29 +147,29 @@ async def main():
     tmp = tempfile.mkdtemp(prefix="diag-akirabox-")
     try:
         aria_cases = [
-            ("aria2c de fábrica | UA do projeto | com cookies", aria2_cmd(url, tmp, referer, fixed, cookies, False)),
-            ("aria2c do projeto (cabeçalhos de navegador) | UA do projeto | com cookies",
+            ("stock aria2c | project UA | with cookies", aria2_cmd(url, tmp, referer, fixed, cookies, False)),
+            ("project aria2c (browser headers) | project UA | with cookies",
              aria2_cmd(url, tmp, referer, fixed, cookies, True)),
-            ("aria2c do projeto | UA do projeto | sem cookies", aria2_cmd(url, tmp, referer, fixed, {}, True)),
+            ("project aria2c | project UA | without cookies", aria2_cmd(url, tmp, referer, fixed, {}, True)),
         ]
-        # O gateway do Akirabox redireciona para uma URL assinada do CDN: o curl obtém essa URL
-        # e o aria2c é testado direto nela, como o downloader do projeto faz.
+        # The Akirabox gateway redirects to a signed CDN URL: curl obtains that URL
+        # and aria2c is tested directly on it, as the project downloader does.
         cdn = await downloader._probe_with_curl(url, referer, cookies)
         if cdn.ok and cdn.final_url != url:
-            print(f"URL final do CDN (via curl): {downloader.mask_url(cdn.final_url)}\n")
+            print(f"Final CDN URL (via curl): {downloader.mask_url(cdn.final_url)}\n")
             aria_cases += [
-                ("aria2c de fábrica | direto na URL do CDN (via curl)",
+                ("stock aria2c | direct on CDN URL (via curl)",
                  aria2_cmd(cdn.final_url, tmp, referer, fixed, {}, False)),
-                ("aria2c do projeto | direto na URL do CDN (via curl)",
+                ("project aria2c | direct on CDN URL (via curl)",
                  aria2_cmd(cdn.final_url, tmp, referer, fixed, {}, True)),
             ]
         else:
-            print(f"Sem redirect para CDN (curl: HTTP {cdn.status or 'sem resposta'}).\n")
+            print(f"No redirect to CDN (curl: HTTP {cdn.status or 'no response'}).\n")
         if args.browser_ua:
             aria_cases += [
-                ("aria2c do projeto | UA do navegador | com cookies",
+                ("project aria2c | browser UA | with cookies",
                  aria2_cmd(url, tmp, referer, args.browser_ua, cookies, True)),
-                ("aria2c do projeto | UA do navegador | sem cookies",
+                ("project aria2c | browser UA | without cookies",
                  aria2_cmd(url, tmp, referer, args.browser_ua, {}, True)),
             ]
         for label, cmd in aria_cases:
@@ -180,7 +180,7 @@ async def main():
         shutil.rmtree(tmp, ignore_errors=True)
 
     width = max(len(label) for label, _ in results)
-    print("RESULTADOS")
+    print("RESULTS")
     for label, outcome in results:
         print(f"  {label.ljust(width)}  ->  {outcome}")
 

@@ -1,4 +1,4 @@
-"""Utilidades para mensagens do Telegram: escape de Markdown e edição tolerante a falhas."""
+"""Utilities for Telegram messages: Markdown escaping and fault-tolerant editing."""
 import logging
 import re
 
@@ -10,20 +10,20 @@ _MARKDOWN_SPECIAL = re.compile(r"([_*`\[])")
 
 
 def md_escape(text: object) -> str:
-    """Escapa o que o Markdown do Telegram trata como formatação (_ * ` [).
+    """Escapes what Telegram Markdown treats as formatting (_ * ` [).
 
-    Nomes de arquivo como 'EXP1_THE_HEIST_DLC.pkg' abrem entidades de itálico sem
-    fechamento e fazem o Telegram rejeitar a mensagem inteira.
+    File names like 'EXP1_THE_HEIST_DLC.pkg' open italic entities without
+    closing and cause Telegram to reject the entire message.
     """
     return _MARKDOWN_SPECIAL.sub(r"\\\1", str(text))
 
 
 async def safe_edit(message, text: str, **kwargs) -> bool:
-    """Edita a mensagem de status sem nunca levantar erro do Telegram.
+    """Edits the status message without ever raising a Telegram error.
 
-    Atualizar o status é cosmético: se falhar, o download não pode ser abortado. Se o
-    Markdown for rejeitado, reenvia o mesmo texto sem formatação. Devolve True se a
-    mensagem ficou atualizada.
+    Updating status is cosmetic: if it fails, the download cannot be aborted. If
+    Markdown is rejected, resends the same text without formatting. Returns True if the
+    message was updated.
     """
     try:
         await message.edit_text(text, **kwargs)
@@ -33,9 +33,9 @@ async def safe_edit(message, text: str, **kwargs) -> bool:
         if "not modified" in reason:
             return True
         if "parse entities" in reason and kwargs.get("parse_mode"):
-            logger.warning(f"Markdown rejeitado pelo Telegram ({error}); reenviando como texto puro")
+            logger.warning(f"Markdown rejected by Telegram ({error}); resending as plain text")
             return await safe_edit(message, text, **{**kwargs, "parse_mode": None})
-        logger.warning(f"Falha ao editar a mensagem de status: {error}")
+        logger.warning(f"Failed to edit status message: {error}")
     except TelegramError as error:
-        logger.warning(f"Falha ao editar a mensagem de status: {error}")
+        logger.warning(f"Failed to edit status message: {error}")
     return False

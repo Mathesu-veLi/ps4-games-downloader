@@ -9,13 +9,13 @@ from bs4 import BeautifulSoup
 
 import config
 
-# O Kitsune só é importado quando realmente vai ser usado, para o bot funcionar
-# mesmo sem o pacote/navegador Kitsune instalado.
+# Kitsune is only imported when it is actually going to be used, so the bot works
+# even without the Kitsune package/browser installed.
 try:
     from kitsune import tools  # type: ignore
     from kitsune.bridge_client import BridgeClient  # type: ignore
     _KITSUNE_AVAILABLE = True
-except Exception:  # pragma: no cover - kitsune pode não estar instalado
+except Exception:  # pragma: no cover - Kitsune may not be installed
     tools = None  # type: ignore
     BridgeClient = None  # type: ignore
     _KITSUNE_AVAILABLE = False
@@ -30,69 +30,69 @@ HEADERS = {
 
 def _ensure_kitsune():
     if not _KITSUNE_AVAILABLE:
-        raise RuntimeError("Kitsune não está instalado/disponível neste ambiente.")
+        raise RuntimeError("Kitsune is not installed/available in this environment.")
     if not hasattr(tools, "client") or tools.client is None:
         tools.client = BridgeClient()
 
 
 async def _fetch_html(url: str, selector: str = "body", wait_seconds: float = 1.5) -> str:
     """
-    Busca o HTML de uma página.
+    Fetches the HTML of a page.
 
-    Quando ``config.USE_KITSUNE`` é verdadeiro e o Kitsune está disponível,
-    tenta primeiro pelo navegador Zen via Kitsune MCP. Em caso de erro (ex.:
-    navegador não aberto), faz fallback para requisição HTTP direta (httpx).
-    Quando ``USE_KITSUNE`` é falso, vai direto para o HTTP direto.
+    When ``config.USE_KITSUNE`` is true and Kitsune is available,
+    tries first via the Zen Browser through Kitsune MCP. On error (e.g.:
+    browser not open), falls back to direct HTTP request (httpx).
+    When ``USE_KITSUNE`` is false, goes straight to direct HTTP.
     """
     if config.USE_KITSUNE and _KITSUNE_AVAILABLE:
         try:
             return await _fetch_html_via_kitsune(url, selector=selector, wait_seconds=wait_seconds)
         except Exception as exc:
-            logger.warning(f"Kitsune indisponível para {url} ({exc}). Usando fallback HTTP direto.")
+            logger.warning(f"Kitsune unavailable for {url} ({exc}). Using direct HTTP fallback.")
     return await _fetch_html_direct(url)
 
 
 async def _fetch_html_via_kitsune(url: str, selector: str = "body", wait_seconds: float = 1.5) -> str:
     """
-    Abre uma aba no Zen Browser através do Kitsune MCP, aguarda a renderização dos scripts,
-    captura o outerHTML do seletor desejado e fecha a aba.
+    Opens a tab in Zen Browser via Kitsune MCP, waits for script rendering,
+    captures the outerHTML of the desired selector, and closes the tab.
     """
     _ensure_kitsune()
     tab_id = None
-    logger.debug(f"Abrindo aba no Zen Browser via Kitsune: {url}")
+    logger.debug(f"Opening tab in Zen Browser via Kitsune: {url}")
     try:
         tab_res = tools.browser_tabs(action="new", url=url, wait=True, timeout=20000)
         if not tab_res.get("ok"):
-            raise RuntimeError(f"Falha ao abrir aba no Zen Browser: {tab_res}")
+            raise RuntimeError(f"Failed to open tab in Zen Browser: {tab_res}")
 
         tab_id = tab_res.get("tabId")
         if not tab_id:
-            raise RuntimeError(f"ID da aba não retornado pelo Kitsune: {tab_res}")
+            raise RuntimeError(f"Tab ID not returned by Kitsune: {tab_res}")
 
-        # Aguarda a execução dos scripts (desencriptação e spoilers)
+        # Waits for script execution (decryption and spoilers)
         await asyncio.sleep(wait_seconds)
 
         res = tools.browser_html(selector=selector, tab_id=tab_id)
         html = res.get("html", "")
         if not html:
-            # Fallback para o body inteiro caso o seletor específico falhe
+            # Fallback to the full body if the specific selector fails
             res_body = tools.browser_html(selector="body", tab_id=tab_id)
             html = res_body.get("html", "")
 
-        logger.debug(f"HTML capturado de {url} ({len(html)} caracteres).")
+        logger.debug(f"HTML captured from {url} ({len(html)} characters).")
         return html
     finally:
         if tab_id:
             try:
                 tools.browser_tabs(action="close", tab_id=tab_id)
             except Exception as e:
-                logger.warning(f"Erro ao fechar aba {tab_id}: {e}")
+                logger.warning(f"Error closing tab {tab_id}: {e}")
 
 
 async def _fetch_html_direct(url: str, timeout: float = 20.0) -> str:
     """
-    Busca o HTML de uma pagina usando requisicao HTTP direta (httpx),
-    sem depender de navegador.
+    Fetches the HTML of a page using a direct HTTP request (httpx),
+    without relying on a browser.
     """
     async with httpx.AsyncClient(headers=HEADERS, follow_redirects=True, timeout=timeout) as client:
         resp = await client.get(url)
@@ -102,8 +102,8 @@ async def _fetch_html_direct(url: str, timeout: float = 20.0) -> str:
 
 def _decode_secure_data_elements(soup: BeautifulSoup):
     """
-    Fallback caso o HTML venha de requisição direta sem browser:
-    Decodifica elementos div.secure-data que usam o atributo data-payload em base64 unicode.
+    Fallback if HTML comes from a direct request without a browser:
+    Decodes div.secure-data elements that use the data-payload attribute in base64 unicode.
     """
     for div in soup.find_all("div", class_="secure-data"):
         payload = div.get("data-payload")
@@ -119,63 +119,63 @@ def _decode_secure_data_elements(soup: BeautifulSoup):
 
 def _relevance_score(title: str, query: str) -> tuple:
     """
-    Retorna uma tupla de ordenação para ranquear resultados de busca.
-    Menor = mais relevante. Prioriza:
-    1. Título mais curto (menos palavras extras, ex: 'Spider Man' antes de 'Spider Man Miles Morales')
-    2. Mais palavras da query encontradas no título
-    3. Título começa com a query
+    Returns a sorting tuple to rank search results.
+    Smaller = more relevant. Prioritizes:
+    1. Shorter title (fewer extra words, e.g. 'Spider Man' before 'Spider Man Miles Morales')
+    2. More query words found in the title
+    3. Title starts with the query
     """
     title_lower = title.lower()
     q_lower = query.lower()
     q_words = [w for w in re.split(r"[\s\-_:/]+", q_lower) if len(w) > 2]
     words_found = sum(1 for w in q_words if w in title_lower)
     starts_with_query = 0 if title_lower.startswith(q_lower) else 1
-    # Título mais curto é mais provável de ser o jogo original, não uma variante/spin-off
+    # Shorter title is more likely to be the original game, not a variant/spin-off
     title_len = len(title_lower)
     return (starts_with_query, -words_found, title_len)
 
 
 def _query_variations(query: str) -> list[str]:
     """
-    Gera variações da consulta de busca para encontrar resultados mesmo quando
-    o usuário digita o nome de forma diferente (ex: "Spiderman", "Spider-Man",
+    Generates search query variations to find results even when
+    the user types the name differently (e.g. "Spiderman", "Spider-Man",
     "Spider man", "spiderman").
     """
     q = query.strip()
     candidates = [
         q,
-        # Remove hífens e espaços
+        # Remove hyphens and spaces
         q.replace("-", "").replace(" ", ""),
         q.replace("-", " "),
         q.replace(" ", "-"),
         q.replace("-", " ").replace(" ", "-"),
     ]
 
-    # Remove artigos comuns no início
+    # Remove common articles at the beginning
     for article in ("the ", "o ", "a ", "os ", "as "):
         if q.lower().startswith(article):
             candidates.append(q[len(article):].strip())
 
-    # Versão apenas alfanumérica (tira pontuação)
+    # Alphanumeric-only version (strips punctuation)
     candidates.append(re.sub(r"[^a-z0-9]", "", q.lower()))
 
-    # Mantém a ordem de preferência (a consulta original primeiro), sem repetidas
-    # nem vazias. A ordem precisa ser estável: um set embaralhava as tentativas
-    # a cada execução.
+    # Keeps preference order (original query first), without duplicates
+    # or empty ones. Order must be stable: a set would shuffle attempts
+    # on each execution.
     return list(dict.fromkeys(v for v in candidates if v))
 
 
 async def search_games(query: str, limit: int = 5) -> list[dict]:
     """
-    Pesquisa jogos no site. Usa o Kitsune (Zen Browser) primeiro, quando
-    habilitado, e cai em HTTP direto se o navegador não estiver disponível.
-    Filtra posts relevantes pelo termo digitado. Tenta variações do nome
-    quando a busca original não retorna resultados compatíveis.
+    Searches for games on the site. Uses Kitsune (Zen Browser) first, when
+    enabled, and falls back to direct HTTP if the browser is not available.
+    Filters relevant posts by the typed term. Tries name variations
+    when the original search does not return compatible results.
     """
-    # Tenta variações da consulta até encontrar resultados compatíveis com PS4.
+    # Tries query variations until finding PS4-compatible results.
     for q in _query_variations(query):
         search_url = f"https://dlpsgame.com/?s={urllib.parse.quote_plus(q)}"
-        logger.info(f"Buscando jogos: {search_url}")
+        logger.info(f"Searching for games: {search_url}")
 
         html = await _fetch_html(search_url, selector="body", wait_seconds=1.5)
         soup = BeautifulSoup(html, "html.parser")
@@ -197,7 +197,7 @@ async def search_games(query: str, limit: int = 5) -> list[dict]:
                     if not any(r["url"] == url for r in raw_results):
                         raw_results.append({"title": a.text.strip(), "url": url})
 
-        # Filtra por relevância: títulos que contenham alguma palavra significativa da busca.
+        # Filters by relevance: titles that contain some significant word from the search.
         ignored_words = {"the", "and", "dos", "das", "para", "com", "game", "jogo"}
         query_words = [
             w.lower()
@@ -214,8 +214,8 @@ async def search_games(query: str, limit: int = 5) -> list[dict]:
             if any(w in title_lower for w in query_words):
                 filtered_results.append(r)
 
-        # Prioriza posts PS4, ordenando por proximidade ao termo de busca
-        # (títulos mais curtos / exatos vencem sobre variantes como "Miles Morales").
+        # Prioritizes PS4 posts, ordering by proximity to the search term
+        # (shorter/exact titles win over variants like "Miles Morales").
         ps4_results = []
         generic_results = []
         other_platforms = ("ps5", "ps3", "ps2", "xbox", "switch")
@@ -232,34 +232,34 @@ async def search_games(query: str, limit: int = 5) -> list[dict]:
         final_results = (ps4_results + generic_results)[:limit]
         if final_results:
             logger.info(
-                f"Busca por '{query}' (usando '{q}') retornou {len(raw_results)} posts brutos, "
-                f"{len(filtered_results)} relevantes e {len(final_results)} compatíveis com PS4."
+                f"Search for '{query}' (using '{q}') returned {len(raw_results)} raw posts, "
+                f"{len(filtered_results)} relevant and {len(final_results)} PS4-compatible."
             )
             return final_results
 
         logger.info(
-            f"Busca por '{q}' não retornou resultados compatíveis com PS4; tentando próxima variação..."
+            f"Search for '{q}' did not return PS4-compatible results; trying next variation..."
         )
 
-    # Nenhuma variação encontrou resultados compatíveis.
-    logger.info(f"Busca por '{query}' não retornou resultados compatíveis com PS4 em nenhuma variação.")
+    # No variation found compatible results.
+    logger.info(f"Search for '{query}' did not return PS4-compatible results in any variation.")
     return []
 
 
 async def get_game_page_content(page_url: str) -> dict:
     """
-    Obtém o conteúdo HTML da página do jogo.
-    Tenta primeiro pelo Kitsune (quando USE_KITSUNE=true) e, em caso de erro,
-    usa requisição HTTP direta como fallback.
+    Gets the HTML content of the game page.
+    Tries Kitsune first (when USE_KITSUNE=true) and, on error,
+    uses direct HTTP request as fallback.
     """
-    logger.info(f"Carregando página do jogo: {page_url}")
+    logger.info(f"Loading game page: {page_url}")
 
     html = await _fetch_html(page_url, selector=".post-body", wait_seconds=2.0)
 
     soup = BeautifulSoup(html, "html.parser")
     _decode_secure_data_elements(soup)
 
-    title = soup.title.string.strip() if soup.title else "Jogo PS4"
+    title = soup.title.string.strip() if soup.title else "PS4 Game"
     h1 = soup.find("h1", class_=lambda c: c and "post-title" in c)
     if h1:
         title = h1.text.strip()
@@ -267,8 +267,8 @@ async def get_game_page_content(page_url: str) -> dict:
     post_body = soup.find(["div", "article"], class_=lambda c: c and any(k in c for k in ["post-body", "entry-content"]))
     content_html = str(post_body) if post_body else str(soup)
     logger.info(
-        f"Página '{title}' processada: {len(content_html)} caracteres de conteúdo "
-        f"({len(html)} de HTML bruto)."
+        f"Page '{title}' processed: {len(content_html)} content characters "
+        f"({len(html)} of raw HTML)."
     )
 
     return {

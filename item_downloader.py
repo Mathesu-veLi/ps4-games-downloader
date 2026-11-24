@@ -1,8 +1,8 @@
-"""Baixa um item da fila (jogo base, update ou DLC), do link da postagem ao arquivo no disco.
+"""Downloads an item from the queue (base game, update, or DLC), from the post link to the file on disk.
 
-Concentra o que o bot do Telegram e o CLI faziam cada um do seu jeito: escolher o engine
-(1fichier-dl ou aria2c/curl), resolver o link direto no navegador, e pedir um link novo
-só quando o servidor recusa o atual também para o curl (LinkExpiredError).
+Combines what the Telegram bot and the CLI each did their own way: choosing the engine
+(1fichier-dl or aria2c/curl), resolving the direct link in the browser, and requesting a new link
+only when the server rejects the current one also for curl (LinkExpiredError).
 """
 import asyncio
 import logging
@@ -16,30 +16,30 @@ from downloader import mask_url
 
 logger = logging.getLogger(__name__)
 
-# Links diferentes tentados por item; cada novo link espera um pouco mais, pois refazer o
-# Turnstile em sequência rápida pode agravar um bloqueio temporário do IP.
+# Different links attempted per item; each new link waits a bit more, since redoing the
+# Turnstile in rapid sequence can worsen a temporary IP block.
 MAX_LINK_ATTEMPTS = 4
-RE_RESOLVE_DELAY = 60  # segundos, multiplicado pelo número do link
+RE_RESOLVE_DELAY = 60  # seconds, multiplied by the link number
 RESOLVE_RETRY_DELAY = 3
 ENGINE_ATTEMPTS = 3
 ENGINE_RETRY_DELAY = 3
 
 _PERMANENT_ERRORS = (
-    "senha", "password", "incorrectpassword",
-    "link indisponível", "link unavailable", "file not found",
+    "password", "incorrectpassword",
+    "link unavailable", "file not found",
 )
 _CONNECTION_ERRORS = (
-    "servidor não encontrado", "server not found", "connection refused",
+    "server not found", "connection refused",
     "connection timed out", "dns", "name or service not known", "unreachable", "timeout",
 )
 
 
 class ItemDownloadError(RuntimeError):
-    """Falha definitiva ao baixar o item (tentativas esgotadas ou erro sem solução)."""
+    """Permanent failure downloading the item (attempts exhausted or unsolvable error)."""
 
 
 def is_permanent_error(message: str) -> bool:
-    """Erros que não adianta repetir no mesmo link (senha errada, link morto)."""
+    """Errors not worth repeating on the same link (wrong password, dead link)."""
     return any(marker in message.lower() for marker in _PERMANENT_ERRORS)
 
 
@@ -59,13 +59,13 @@ async def _download_with_engine(
     progress_callback: Optional[Callable],
     cancel_event: Optional[asyncio.Event],
 ) -> Path:
-    """Baixa com o engine do 1fichier-dl, repetindo só erros que podem ser passageiros."""
-    last_error = "erro desconhecido"
+    """Downloads using the 1fichier-dl engine, retrying only errors that may be transient."""
+    last_error = "unknown error"
     for attempt in range(1, ENGINE_ATTEMPTS + 1):
         if _cancelled(cancel_event):
-            raise ItemDownloadError("cancelado pelo usuário")
+            raise ItemDownloadError("canceled by the user")
         if attempt > 1:
-            logger.info(f"Nova tentativa {attempt}/{ENGINE_ATTEMPTS} para {item_name} (1fichier-dl)")
+            logger.info(f"Retry attempt {attempt}/{ENGINE_ATTEMPTS} for {item_name} (1fichier-dl)")
             await asyncio.sleep(ENGINE_RETRY_DELAY)
         try:
             return await fichier_downloader.download_1fichier_file(
@@ -73,22 +73,22 @@ async def _download_with_engine(
                 output_dir=output_dir,
                 progress_callback=progress_callback,
                 cancel_event=cancel_event,
-                # Cada arquivo tem a sua senha, descrita na página do jogo (escolhida pela LLM).
+                # Each file has its own password, described on the game page (chosen by the LLM).
                 password=password or None,
             )
         except asyncio.CancelledError:
             if _cancelled(cancel_event):
-                raise ItemDownloadError("cancelado pelo usuário")
+                raise ItemDownloadError("canceled by the user")
             raise
         except Exception as error:
             last_error = str(error)
             if is_permanent_error(last_error):
-                logger.warning(f"Erro permanente em {item_name}; não adianta repetir: {last_error}")
+                logger.warning(f"Permanent error for {item_name}; no point retrying: {last_error}")
                 break
             if any(marker in last_error.lower() for marker in _CONNECTION_ERRORS):
-                logger.warning(f"Servidor inacessível para {item_name}: {last_error}")
+                logger.warning(f"Server unreachable for {item_name}: {last_error}")
                 break
-            logger.warning(f"Falha no 1fichier-dl de {item_name} (tentativa {attempt}/{ENGINE_ATTEMPTS}): {last_error}")
+            logger.warning(f"1fichier-dl failure for {item_name} (attempt {attempt}/{ENGINE_ATTEMPTS}): {last_error}")
     raise ItemDownloadError(last_error)
 
 
@@ -102,69 +102,69 @@ async def download_item(
     cancel_event: Optional[asyncio.Event] = None,
     notify: Optional[Callable[[str], None]] = None,
 ) -> Path:
-    """Baixa um item e devolve o caminho do arquivo; levanta ItemDownloadError se falhar.
+    """Downloads an item and returns the file path; raises ItemDownloadError if it fails.
 
-    ``progress_callback(percent, speed, eta, downloaded, total, tool_name)`` pode ser
-    síncrono ou assíncrono. ``notify`` recebe mensagens curtas para o usuário (CLI).
+    ``progress_callback(percent, speed, eta, downloaded, total, tool_name)`` may be
+    synchronous or asynchronous. ``notify`` receives short messages for the user (CLI).
     """
     say = notify or (lambda message: None)
 
     if wants_fichier_engine(raw_url):
-        say(f"📥 Baixando {item_name} com o engine 1fichier-dl...")
+        say(f"📥 Downloading {item_name} with the 1fichier-dl engine...")
         return await _download_with_engine(raw_url, output_dir, item_name, password, progress_callback, cancel_event)
 
-    last_error = "erro desconhecido"
+    last_error = "unknown error"
     for link_idx in range(MAX_LINK_ATTEMPTS):
         if _cancelled(cancel_event):
-            raise ItemDownloadError("cancelado pelo usuário")
-        say(f"🔗 Resolvendo link de {item_name}" + (f" (link {link_idx + 1}/{MAX_LINK_ATTEMPTS})..." if link_idx else "..."))
+            raise ItemDownloadError("canceled by the user")
+        say(f"🔗 Resolving link for {item_name}" + (f" (link {link_idx + 1}/{MAX_LINK_ATTEMPTS})..." if link_idx else "..."))
         try:
             resolved = await resolver.resolve_download_url(raw_url)
         except resolver.ResolverHumanCheckError as error:
-            # CAPTCHA/Turnstile: repetir não resolve sozinho.
-            raise ItemDownloadError(f"verificação humana necessária: {error}") from error
+            # CAPTCHA/Turnstile: retrying doesn't resolve it alone.
+            raise ItemDownloadError(f"human verification required: {error}") from error
         except Exception as error:
-            last_error = f"resolução falhou: {error}"
-            logger.error(f"Falha ao resolver o link de {item_name} (link {link_idx + 1}): {error}")
+            last_error = f"resolution failed: {error}"
+            logger.error(f"Failed to resolve link for {item_name} (link {link_idx + 1}): {error}")
             await asyncio.sleep(RESOLVE_RETRY_DELAY)
             continue
         direct_url = resolved.url
-        logger.info(f"URL direta resolvida (link {link_idx + 1}): {mask_url(direct_url)}")
+        logger.info(f"Direct URL resolved (link {link_idx + 1}): {mask_url(direct_url)}")
 
-        # Link resolvido para 1fichier (ex.: vindo de downloadgameps3): usa o engine.
+        # Link resolved to 1fichier (e.g. from downloadgameps3): use the engine.
         if wants_fichier_engine(direct_url):
-            say(f"📥 Baixando {item_name} com o engine 1fichier-dl...")
+            say(f"📥 Downloading {item_name} with the 1fichier-dl engine...")
             return await _download_with_engine(direct_url, output_dir, item_name, password, progress_callback, cancel_event)
 
-        say(f"⬇️ Baixando {item_name} com aria2c...")
+        say(f"⬇️ Downloading {item_name} with aria2c...")
         try:
             return await downloader.download_file(
                 url=direct_url,
                 output_dir=output_dir,
                 progress_callback=progress_callback,
                 cancel_event=cancel_event,
-                use_curl="1fichier" in direct_url.lower(),  # aria2c recebe 410/Gone no 1fichier
+                use_curl="1fichier" in direct_url.lower(),  # aria2c gets 410/Gone on 1fichier
                 cookies=resolved.cookies,
             )
         except asyncio.CancelledError:
             if _cancelled(cancel_event):
-                raise ItemDownloadError("cancelado pelo usuário")
+                raise ItemDownloadError("canceled by the user")
             raise
         except downloader.LinkExpiredError as error:
             last_error = str(error)
-            logger.warning(f"Link {link_idx + 1} de {item_name} recusado: {error}")
+            logger.warning(f"Link {link_idx + 1} of {item_name} rejected: {error}")
             if link_idx == MAX_LINK_ATTEMPTS - 1:
                 break
             if error.http_status in (403, 429) and link_idx >= 1:
                 logger.warning(
-                    f"Links novos seguem recusados (HTTP {error.http_status}): "
-                    "possível bloqueio temporário do IP, não link expirado"
+                    f"New links keep getting rejected (HTTP {error.http_status}): "
+                    "possible temporary IP block, not an expired link"
                 )
             wait = RE_RESOLVE_DELAY * (link_idx + 1)
-            say(f"⏳ Aguardando {wait}s antes de resolver um novo link...")
+            say(f"⏳ Waiting {wait}s before resolving a new link...")
             await asyncio.sleep(wait)
         except Exception as error:
-            # O downloader já esgotou aria2c, URL final e curl: repetir o mesmo não ajuda.
+            # The downloader has already exhausted aria2c, final URL, and curl: repeating the same doesn't help.
             raise ItemDownloadError(str(error)) from error
 
-    raise ItemDownloadError(f"{last_error} (após {MAX_LINK_ATTEMPTS} links)")
+    raise ItemDownloadError(f"{last_error} (after {MAX_LINK_ATTEMPTS} links)")

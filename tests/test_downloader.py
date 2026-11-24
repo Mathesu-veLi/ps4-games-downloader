@@ -1,4 +1,4 @@
-"""Testes do downloader contra um servidor HTTP local (precisam de aria2c e curl)."""
+"""Downloader tests against a local HTTP server (requires aria2c and curl)."""
 import asyncio
 import shutil
 import sys
@@ -17,7 +17,7 @@ DATA = b"0123456789abcdef" * (SIZE // 16)
 
 
 class FakeHost:
-    """Servidor local. `rule(handler, ranged)` devolve um status para recusar, ou None."""
+    """Local server. `rule(handler, ranged)` returns a status to refuse, or None."""
 
     def __init__(self, rule=None, redirect=False, delay=0.0, signed=False):
         self.rule, self.redirect, self.delay, self.signed = rule, redirect, delay, signed
@@ -86,7 +86,7 @@ class FakeHost:
 
 
 def blocks_aria2c(*args, **kwargs):
-    """Simula um gateway que reconhece o aria2c (o curl usa outro User-Agent)."""
+    """Simulates a gateway that recognizes aria2c (curl uses another User-Agent)."""
     return [a.replace(downloader.USER_AGENT, "aria2-blocked") for a in _original_cmd(*args, **kwargs)]
 
 
@@ -112,7 +112,7 @@ class DownloaderTests(unittest.TestCase):
         with FakeHost(rule) as host:
             path = self.run_download(host)
             self.assertEqual(path.read_bytes(), DATA)
-            self.assertGreaterEqual(len(host.ranged("/download/")), 2)  # várias conexões
+            self.assertGreaterEqual(len(host.ranged("/download/")), 2)  # multiple connections
 
     def test_gateway_que_recusa_aria2c_usa_cdn_com_varias_conexoes(self):
         downloader._build_aria2c_cmd = blocks_aria2c
@@ -131,7 +131,7 @@ class DownloaderTests(unittest.TestCase):
         with FakeHost(redirect=True, signed=True) as host:
             path = self.run_download(host)
             self.assertEqual(path.read_bytes(), DATA)
-            # só o curl passou pelo gateway; o aria2c foi direto ao CDN, sem 403 nem retry
+            # only curl went through the gateway; aria2c went straight to the CDN, no 403 or retry
             self.assertEqual(sum(1 for r in host.requests if r[0].startswith("/download/")), 1)
             self.assertGreaterEqual(len(host.ranged("/cdn/")), 2)
 

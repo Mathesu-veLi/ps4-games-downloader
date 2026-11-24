@@ -79,15 +79,15 @@ class ResolveAkiraboxLinkTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.url, LINK)
         self.assertEqual(result.cookies, {"sid": "browser"})
         self.solver.resolve_link.assert_awaited_once_with(PAGE_URL)
-        self.assertEqual(get_page.await_count, 1)  # repetir o HTTP não adiantaria
+        self.assertEqual(get_page.await_count, 1)  # repeating the HTTP won't help
 
     async def test_falha_do_navegador_vira_erro_de_verificacao_sem_repetir(self):
         get_page = mock.AsyncMock(return_value=("<div id='app'></div>", {}))
-        self.solver.resolve_link.side_effect = TurnstileSolverError("link não apareceu")
+        self.solver.resolve_link.side_effect = TurnstileSolverError("link did not appear")
         with mock.patch.object(resolver, "_get_page", get_page):
             with self.assertRaises(resolver.ResolverHumanCheckError) as ctx:
                 await resolver.resolve_akirabox_link(PAGE_URL)
-        self.assertIn("link não apareceu", str(ctx.exception))
+        self.assertIn("link did not appear", str(ctx.exception))
         self.assertEqual(self.solver.resolve_link.await_count, 1)
 
     async def test_repete_o_http_em_falha_de_rede(self):

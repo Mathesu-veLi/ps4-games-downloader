@@ -1,4 +1,4 @@
-"""O log da análise deve ter os candidatos formatados, mas não o prompt inteiro."""
+"""The analysis log should have the formatted candidates, but not the full prompt."""
 import html
 import re
 import sys
@@ -41,7 +41,7 @@ class LlmLogTests(unittest.TestCase):
 
         raw = FIXTURE.read_text(encoding="utf-8")
         pages = [
-            {"title": "Jogo PS4", "url": url,
+            {"title": "Game PS4", "url": url,
              "content_html": "".join(f"<p>{html.escape(row)}</p>" for row in body.splitlines())}
             for _, url, body in re.findall(r"##### (\d+) (\S+)\n(.*?)(?=\n##### |\Z)", raw, re.S)
         ]
@@ -49,45 +49,45 @@ class LlmLogTests(unittest.TestCase):
             llm_parser.parse_game_candidates(pages, "Spider-man")
         log = glog.filepath.read_text(encoding="utf-8")
 
-        self.assertIn("=== CANDIDATO 2: Marvel’s Spider-Man ===", log)
+        self.assertIn("=== CANDIDATE 2: Marvel’s Spider-Man ===", log)
         self.assertIn("[CUSA11993 · EUR · v1.19]", log)
-        self.assertNotIn("PERFIL DO CONSOLE", log)  # instruções fixas do prompt
-        self.assertNotIn("RESPONDA OBRIGATORIAMENTE", log)
-        self.assertIn(f"Prompt enviado: {len(provider.prompt)} caracteres", log)
-        self.assertIn('"cusa": "CUSA02299"', log)  # a resposta bruta continua registrada
-        self.assertIn("=== CANDIDATO 2: Marvel’s Spider-Man ===", provider.prompt)
+        self.assertNotIn("CONSOLE PROFILE", log)  # fixed prompt instructions
+        self.assertNotIn("RESPOND MANDATORILY", log)
+        self.assertIn(f"Prompt sent: {len(provider.prompt)} characters", log)
+        self.assertIn('"cusa": "CUSA02299"', log)  # the raw response is still recorded
+        self.assertIn("=== CANDIDATE 2: Marvel’s Spider-Man ===", provider.prompt)
 
 
 class SelectionRulesTests(unittest.TestCase):
     def test_usa_idioma_e_ordem_de_regioes_informados(self):
         rules = llm_parser.build_selection_rules(
-            "Japonês", [config.Region.JPN, config.Region.ASIA, config.Region.USA]
+            "Japanese", [config.Region.JPN, config.Region.ASIA, config.Region.USA]
         )
-        self.assertIn("ÁUDIO / VOZ em Japonês", rules)
+        self.assertIn("AUDIO / VOICE in Japanese", rules)
         self.assertIn("JPN > ASIA > USA", rules)
         self.assertNotIn("EUR", rules)
         self.assertNotIn("PT-BR", rules)
 
     def test_aceita_regioes_como_texto_em_qualquer_caixa(self):
-        rules = llm_parser.build_selection_rules("Inglês", ["eur", " usa "])
+        rules = llm_parser.build_selection_rules("English", ["eur", " usa "])
         self.assertIn("EUR > USA", rules)
 
     def test_lista_de_regioes_vazia_e_erro(self):
         with self.assertRaises(ValueError):
-            llm_parser.build_selection_rules("Inglês", [])
+            llm_parser.build_selection_rules("English", [])
 
     def test_prompt_enviado_a_llm_reflete_o_config(self):
         provider = FakeProvider()
         with mock.patch.object(llm_parser, "get_provider", lambda model=None: provider), \
-                mock.patch.object(config, "PREFERRED_LANGUAGE", "Espanhol"), \
+                mock.patch.object(config, "PREFERRED_LANGUAGE", "Spanish"), \
                 mock.patch.object(config, "PREFERRED_REGIONS", [config.Region.EUR, config.Region.USA]), \
                 mock.patch.object(logger_utils, "LOGS_DIR", Path(tempfile.mkdtemp())):
-            page = {"title": "Jogo", "url": "https://x/y", "content_html": "<p>CUSA00001 EUR</p>"}
-            with logger_utils.GameLogger("Jogo"):
-                llm_parser.parse_game_candidates([page], "Jogo")
-        self.assertIn("ÁUDIO / VOZ em Espanhol", provider.prompt)
+            page = {"title": "Game", "url": "https://x/y", "content_html": "<p>CUSA00001 EUR</p>"}
+            with logger_utils.GameLogger("Game"):
+                llm_parser.parse_game_candidates([page], "Game")
+        self.assertIn("AUDIO / VOICE in Spanish", provider.prompt)
         self.assertIn("EUR > USA", provider.prompt)
-        self.assertNotIn("Português (PT-BR)", provider.prompt)
+        self.assertNotIn("Portuguese (PT-BR)", provider.prompt)
 
 
 if __name__ == "__main__":

@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# Para o bot do PS4 Games Downloader e quaisquer downloads em andamento.
-# Seguro: só mata processos relacionados a este projeto (main.py, aria2c, curl,
-# unrar, 7z) que estejam rodando dentro do diretório do projeto ou do diretório
-# de download configurado no .env. Não toca em processos de outros programas
-# do usuário (ex: bazarr, outros bots, etc.).
-# Uso: ./stop_bot.sh
+# Stops the PS4 Games Downloader bot and any ongoing downloads.
+# Safe: only kills processes related to this project (main.py, aria2c, curl,
+# unrar, 7z) that are running within the project directory or the download
+# directory configured in .env. Does not touch other user programs
+# (e.g.: bazarr, other bots, etc.).
+# Usage: ./stop_bot.sh
 
 set -uo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PID_FILE="$PROJECT_DIR/bot.pid"
 
-echo "🛑 Parando o bot do PS4 Games Downloader..."
+echo "🛑 Stopping the PS4 Games Downloader bot..."
 
-# Diretório de download configurado em config.py (para identificar downloads relacionados)
+# Download directory configured in config.py (to identify related downloads)
 PYTHON_BIN="$PROJECT_DIR/.venv/bin/python"
 [[ -x "$PYTHON_BIN" ]] || PYTHON_BIN="$(command -v python3 || true)"
 DOWNLOAD_DIR=""
@@ -24,74 +24,74 @@ if [[ -z "$DOWNLOAD_DIR" ]]; then
     DOWNLOAD_DIR="$PROJECT_DIR"
 fi
 
-# Função: mata um processo com tentativas graciosas e forçadas
+# Function: kills a process with graceful and forced attempts
 kill_process() {
     local pid="$1"
     local label="$2"
     if ! kill -0 "$pid" 2>/dev/null; then
         return 0
     fi
-    echo "   Encerrando $label (PID $pid)..."
+    echo "   Stopping $label (PID $pid)..."
     kill "$pid" 2>/dev/null || true
     for i in $(seq 1 10); do
         if ! kill -0 "$pid" 2>/dev/null; then
-            echo "   ✅ $label (PID $pid) encerrado."
+            echo "   ✅ $label (PID $pid) stopped."
             return 0
         fi
         sleep 1
     done
     if kill -0 "$pid" 2>/dev/null; then
-        echo "   ⚠️  Forçando encerramento de $label (PID $pid)..."
+        echo "   ⚠️  Forcing stop of $label (PID $pid)..."
         kill -9 "$pid" 2>/dev/null || true
         sleep 1
         if kill -0 "$pid" 2>/dev/null; then
-            echo "   ❌ Não foi possível encerrar $label (PID $pid)."
+            echo "   ❌ Could not stop $label (PID $pid)."
             return 1
         fi
-        echo "   ✅ $label (PID $pid) encerrado à força."
+        echo "   ✅ $label (PID $pid) forcefully stopped."
     fi
     return 0
 }
 
-# 1. Mata o processo do bot pelo bot.pid, se existir
+# 1. Kills the bot process from bot.pid, if it exists
 BOT_PID=""
 if [[ -f "$PID_FILE" ]]; then
     BOT_PID="$(cat "$PID_FILE")"
     if kill -0 "$BOT_PID" 2>/dev/null; then
         CMD="$(ps -p "$BOT_PID" -o cmd= 2>/dev/null || true)"
         if echo "$CMD" | grep -q "main.py"; then
-            kill_process "$BOT_PID" "processo do bot"
+            kill_process "$BOT_PID" "bot process"
         else
-            echo "   ⚠️  O PID $BOT_PID não é mais um processo main.py. Ignorando."
+            echo "   ⚠️  PID $BOT_PID is no longer a main.py process. Ignoring."
         fi
     else
-        echo "   ⚠️  O PID $BOT_PID não está mais ativo."
+        echo "   ⚠️  PID $BOT_PID is no longer active."
     fi
     rm -f "$PID_FILE"
 fi
 
-# 2. Procura por processos main.py órfãos cujo cwd esteja dentro deste projeto
-#    (isso pega o bot mesmo sem bot.pid)
+# 2. Looks for orphan main.py processes whose cwd is within this project
+#    (this catches the bot even without bot.pid)
 while IFS= read -r pid; do
     [[ -z "$pid" ]] && continue
     CMD="$(ps -p "$pid" -o cmd= 2>/dev/null || true)"
     [[ -z "$CMD" ]] && continue
-    # Só considera processos python que rodam main.py
+    # Only considers python processes running main.py
     if ! echo "$CMD" | grep -q "main.py"; then
         continue
     fi
     CWDPID="$(readlink "/proc/$pid/cwd" 2>/dev/null || true)"
     if [[ "$CWDPID" == "$PROJECT_DIR"/* || "$CWDPID" == "$PROJECT_DIR" ]]; then
         if [[ "$pid" != "$BOT_PID" ]]; then
-            kill_process "$pid" "processo main.py órfão"
+            kill_process "$pid" "orphan main.py process"
         fi
     fi
 done < <(pgrep -f "python.*main.py" 2>/dev/null || true)
 
-# 3. Para downloads em andamento (aria2c, aria2, unrar, 7z, curl) relacionados
-#    ao projeto. Só mata se o cwd estiver dentro do projeto ou do diretório de
-#    download configurado no .env.
-echo "   Verificando downloads em andamento (aria2c, curl, unrar, 7z)..."
+# 3. Stops ongoing downloads (aria2c, aria2, unrar, 7z, curl) related
+#    to the project. Only kills if cwd is within the project or the download
+#    directory configured in .env.
+echo "   Checking ongoing downloads (aria2c, curl, unrar, 7z)..."
 for tool in aria2c aria2 unrar 7z curl; do
     while IFS= read -r pid; do
         [[ -z "$pid" ]] && continue
@@ -99,9 +99,9 @@ for tool in aria2c aria2 unrar 7z curl; do
         CMD="$(ps -p "$pid" -o cmd= 2>/dev/null || true)"
         [[ -z "$CMD" ]] && continue
         if [[ "$CWDPID" == "$PROJECT_DIR"/* || "$CWDPID" == "$DOWNLOAD_DIR"/* || "$CWDPID" == "$PROJECT_DIR" || "$CWDPID" == "$DOWNLOAD_DIR" ]]; then
-            kill_process "$pid" "download $tool"
+            kill_process "$pid" "$tool download"
         fi
     done < <(pgrep -f "$tool" 2>/dev/null || true)
 done
 
-echo "✅ Bot e downloads relacionados ao projeto foram parados."
+echo "✅ Bot and project-related downloads have been stopped."

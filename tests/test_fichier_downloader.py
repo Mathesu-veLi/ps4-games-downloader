@@ -1,4 +1,4 @@
-"""Testes do fichier_downloader com um engine falso (o clone real do 1fichier-dl é opcional)."""
+"""fichier_downloader tests with a fake engine (the real 1fichier-dl clone is optional)."""
 import asyncio
 import shutil
 import sys
@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import config  # noqa: E402
-import fichier_downloader  # noqa: E402  (precisa importar sem o clone)
+import fichier_downloader  # noqa: E402  (needs to import without the clone)
 
 ENGINE_STUB = textwrap.dedent('''
     from abc import ABC, abstractmethod
@@ -42,7 +42,7 @@ ENGINE_STUB = textwrap.dedent('''
             self.output_dir, self.reporter = output_dir, reporter
 
         def download(self, url, filename=None):
-            path = Path(self.output_dir) / (filename or "arquivo.pkg")
+            path = Path(self.output_dir) / (filename or "file.pkg")
             path.write_bytes(b"x" * 2048)
             self.reporter.on_progress(1024, 2048, 512.0)
             self.reporter.on_progress(2048, 2048, 512.0)
@@ -75,7 +75,7 @@ class FichierDownloaderTests(unittest.TestCase):
 
     def download(self, **kwargs):
         return asyncio.run(fichier_downloader.download_1fichier_file(
-            "https://1fichier.com/?abc", output_dir=self.root / "out", custom_filename="jogo.pkg", **kwargs))
+            "https://1fichier.com/?abc", output_dir=self.root / "out", custom_filename="game.pkg", **kwargs))
 
     def test_importar_o_modulo_nao_exige_o_clone_do_1fichier_dl(self):
         config.FICHIER_DL_CLI_DIR = self.root / "nao-existe"
@@ -87,7 +87,7 @@ class FichierDownloaderTests(unittest.TestCase):
     def test_baixa_com_o_engine_quando_o_clone_existe(self):
         self.use_stub_engine()
         path = self.download()
-        self.assertEqual(path.name, "jogo.pkg")
+        self.assertEqual(path.name, "game.pkg")
         self.assertEqual(path.stat().st_size, 2048)
 
     def test_callback_assincrono_do_bot_roda_no_loop_mesmo_com_engine_em_thread(self):
@@ -98,7 +98,7 @@ class FichierDownloaderTests(unittest.TestCase):
             calls.append((percent, speed, downloaded, total, tool_name))
 
         self.download(progress_callback=on_progress)
-        self.assertTrue(calls, "o progresso nunca chegou ao callback assíncrono")
+        self.assertTrue(calls, "progress never reached the async callback")
         self.assertEqual(calls[-1][0], 100)
         self.assertEqual(calls[-1][4], "1fichier-dl")
 

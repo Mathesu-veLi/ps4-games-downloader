@@ -1,22 +1,22 @@
-"""Compactação e formatação das postagens candidatas enviadas à LLM e ao log."""
+"""Compaction and formatting of candidate posts sent to the LLM and to the log."""
 import re
 from typing import Dict, List, Tuple
 
 from bs4 import BeautifulSoup, NavigableString
 
-# Elementos que nunca aportam dados úteis para a escolha da versão do jogo.
+# Elements that never contribute useful data for choosing the game version.
 _DROP_TAGS = (
     "script", "style", "noscript", "iframe", "svg", "button", "ins", "figure",
     "form", "input", "select", "textarea",
 )
-# Classes/IDs que indicam blocos de comentário, rede social, sidebar, pub, navegação.
+# Classes/IDs indicating comment blocks, social networks, sidebar, ads, navigation.
 _DROP_CLASS_HINTS = (
     "wpdiscuz", "comment", "comments", "reply", "share", "social", "sidebar",
     "advert", "adsbygoogle", "breadcrumb", "author-box", "post-navigation",
     "related", "popular", "newsletter", "widget", "menu", "nav", "header",
     "footer", "search", "tag", "category",
 )
-# Domínios de download que valem a pena manter como links explícitos.
+# Download domains worth keeping as explicit links.
 _DOWNLOAD_DOMAINS = (
     "akirabox.com", "akirabox.to", "1fichier.com", "vikingfile.com",
     "downloadgameps3.net", "mediafire.com", "mega.nz", "uptobox.com",
@@ -25,12 +25,12 @@ _DOWNLOAD_DOMAINS = (
 
 def compact_html_for_llm(html: str, max_chars: int = 40000) -> str:
     """
-    Reduz o HTML da página do jogo ao essencial para a LLM escolher a versão:
-    - Remove scripts, estilos, iframes, botões, formulários, figuras.
-    - Remove blocos de comentário, redes sociais, sidebar, publicidade, navegação.
-    - Converte links de download conhecidos em "label <url>"; remove o restante.
-    - Extrai apenas texto visível (títulos, parágrafos, itens de lista, tabelas).
-    - Trunca para max_chars, preservando as informações mais relevantes.
+    Reduces the game page HTML to the essentials for the LLM to choose the version:
+    - Removes scripts, styles, iframes, buttons, forms, figures.
+    - Removes comment blocks, social networks, sidebar, advertising, navigation.
+    - Converts known download links into "label <url>"; removes the rest.
+    - Extracts only visible text (titles, paragraphs, list items, tables).
+    - Truncates to max_chars, preserving the most relevant information.
     """
     soup = BeautifulSoup(html, "html.parser")
 
@@ -49,7 +49,7 @@ def compact_html_for_llm(html: str, max_chars: int = 40000) -> str:
     ):
         tag.decompose()
 
-    # Simplifica links: mantém apenas domínios de download, com URL explícita.
+    # Simplifies links: keeps only download domains, with explicit URL.
     for a in soup.find_all("a", href=True):
         href = a["href"].strip()
         label = " ".join(a.get_text(" ", strip=True).split())
@@ -74,18 +74,18 @@ def compact_html_for_llm(html: str, max_chars: int = 40000) -> str:
 
     body = "\n".join(parts)
     if len(body) > max_chars:
-        body = body[:max_chars] + "\n[...conteúdo truncado...]"
+        body = body[:max_chars] + "\n[...content truncated...]"
 
     return body.strip()
 
 
 # --------------------------------------------------------------------------- #
-# Formatação estruturada (usada no prompt da LLM e no log)
+# Structured formatting (used in the LLM prompt and in the log)
 # --------------------------------------------------------------------------- #
 
 _META_KEYS = {
-    "NAME": "nome", "LANGUAGES": "idiomas", "LANGUAGE": "idiomas",
-    "RELEASE": "ano", "GENRE": "gênero",
+    "NAME": "name", "LANGUAGES": "languages", "LANGUAGE": "languages",
+    "RELEASE": "year", "GENRE": "genre",
 }
 _HEADER_RE = re.compile(r"^([A-Z]{4}\d{5})\s*[–-]\s*([A-Z]{2,5})\b\s*(?:\((v?[\d.]+)\))?\s*(.*)$")
 _URL_RE = re.compile(r"<(https?://[^>\s]+)>")
@@ -97,9 +97,9 @@ _NOTE_RE = re.compile(r"^Note\s*:\s*(.+)$", re.I)
 _UNLINKED_ITEM_RE = re.compile(r"^(?:Game|Update|DLC)\b[^:]*:", re.I)
 _SKIP_RE = re.compile(r"^(?:[—–\-_=\s]{3,}|Download|\(\s*Guide Download.*|Game Play Video.*)$", re.I)
 _AFFILIATE_RE = re.compile(r"[&?]af=\d+")
-_MAX_NOTE_CHARS = 100  # texto maior sem links é sinopse do jogo, não informação de download
+_MAX_NOTE_CHARS = 100  # text larger than that without links is game synopsis, not download information
 
-# Ordem de preferência dos hosts (Akirabox primeiro); agregadoras por último.
+# Host preference order (Akirabox first); aggregators last.
 _HOSTS = (
     ("akirabox", "Akirabox"), ("1fichier", "1fichier"), ("vikingfile", "VikingFile"),
     ("mediafire", "MediaFire"), ("mega.nz", "MEGA"), ("uptobox", "Uptobox"),
@@ -108,11 +108,11 @@ _HOSTS = (
 
 
 def _format_link(url: str) -> Tuple[int, str]:
-    """Devolve (prioridade, '[Host] url') com o parâmetro de afiliado removido."""
+    """Returns (priority, '[Host] url') with the affiliate parameter removed."""
     url = _AFFILIATE_RE.sub("", url)
     for priority, (needle, label) in enumerate(_HOSTS):
         if needle in url:
-            folder = " (pasta)" if "/folder" in url or "/dir/" in url else ""
+            folder = " (folder)" if "/folder" in url or "/dir/" in url else ""
             return priority, f"[{label}{folder}] {url}"
     return len(_HOSTS), f"[{url.split('/')[2]}] {url}"
 
@@ -123,7 +123,7 @@ def _format_links(urls: List[str]) -> str:
 
 
 def _parse_blocks(text: str) -> Tuple[Dict[str, str], List[dict], int]:
-    """Quebra o texto compactado em ficha do jogo e blocos por versão (CUSA/região)."""
+    """Splits the compacted text into game info and per-version blocks (CUSA/region)."""
     meta: Dict[str, str] = {}
     blocks: List[dict] = []
     dropped = 0
@@ -161,49 +161,49 @@ def _parse_blocks(text: str) -> Tuple[Dict[str, str], List[dict], int]:
 
         credit = _CREDIT_RE.match(line)
         if credit:
-            current()["entries"].append(("fonte", credit.group(1).strip()))
+            current()["entries"].append(("source", credit.group(1).strip()))
             continue
 
         urls = _URL_RE.findall(line)
         if urls and ":" in line:
             label = line.split(":", 1)[0].strip()
-            label = "Jogo base" if label.lower() == "game" else label
+            label = "Base game" if label.lower() == "game" else label
             current()["entries"].append(("item", f"{label}: {_format_links(urls)}"))
             continue
 
         password = _PASSWORD_RE.match(line)
-        if password:  # "Password unlock"/"Password unrar" mantêm o rótulo
-            kind = " ".join(("senha", password.group(1).strip())).strip()
+        if password:  # "Password unlock"/"Password unrar" keep the label
+            kind = " ".join(("password", password.group(1).strip())).strip()
             current()["entries"].append((kind, password.group(2).strip()))
             continue
 
-        for regex, kind in ((_INSTALL_RE, "instalação"), (_NOTE_RE, "obs")):
+        for regex, kind in ((_INSTALL_RE, "installation"), (_NOTE_RE, "note")):
             matched = regex.match(line)
             if matched:
                 current()["entries"].append((kind, matched.group(1).strip()))
                 break
         else:
             if _LANGUAGE_RE.match(line):
-                current()["entries"].append(("idiomas", line.replace(" : ", ": ")))
+                current()["entries"].append(("languages", line.replace(" : ", ": ")))
             elif urls or _UNLINKED_ITEM_RE.match(line) or len(line) <= 3 or len(line) > _MAX_NOTE_CHARS:
-                dropped += 1  # item sem link direto, resto de frase ou sinopse
+                dropped += 1  # item without direct link, leftover phrase or synopsis
             else:
-                current()["entries"].append(("obs", line))
+                current()["entries"].append(("note", line))
     return meta, blocks, dropped
 
 
 def format_candidate(index: int, title: str, url: str, text: str) -> str:
-    """Formata uma postagem candidata (texto já compactado) em blocos legíveis por versão.
+    """Formats a candidate post (already compacted text) into readable blocks per version.
 
-    Se nada puder ser estruturado, devolve o texto compactado sob o mesmo cabeçalho,
-    para nunca perder informação.
+    If nothing can be structured, returns the compacted text under the same header,
+    so as never to lose information.
     """
     meta, blocks, _ = _parse_blocks(text)
-    name = meta.get("nome") or title
-    out = [f"=== CANDIDATO {index}: {name} ===", f"URL: {url}"]
-    ficha = [f"{key} {meta[key]}" for key in ("idiomas", "ano", "gênero") if key in meta]
+    name = meta.get("name") or title
+    out = [f"=== CANDIDATE {index}: {name} ===", f"URL: {url}"]
+    ficha = [f"{key} {meta[key]}" for key in ("languages", "year", "genre") if key in meta]
     if ficha:
-        out.append("Ficha: " + " | ".join(ficha))
+        out.append("Info: " + " | ".join(ficha))
 
     if not any(block["entries"] for block in blocks):
         out.append(text.strip())
@@ -217,9 +217,9 @@ def format_candidate(index: int, title: str, url: str, text: str) -> str:
             code, region, version, extra = header
             out.append("\n[" + " · ".join(part for part in (code, region, version, extra) if part) + "]")
         else:
-            out.append("\n[geral]")
+            out.append("\n[general]")
         for kind, value in block["entries"]:
-            if kind in ("item", "idiomas"):
+            if kind in ("item", "languages"):
                 out.append(f"  {value}")
             else:
                 out.append(f"  {kind.capitalize()}: {value}")

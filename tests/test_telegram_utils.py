@@ -1,4 +1,4 @@
-"""Escape de Markdown e edição tolerante a falhas das mensagens de status."""
+"""Markdown escaping and failure-tolerant editing of status messages."""
 import asyncio
 import re
 import sys
