@@ -1,5 +1,7 @@
 # PS4 Games Downloader
 
+[![CI](https://github.com/Mathesu-veLi/ps4-games-downloader/actions/workflows/ci.yml/badge.svg)](https://github.com/Mathesu-veLi/ps4-games-downloader/actions/workflows/ci.yml)
+
 Telegram (and CLI) bot that automates the full path of a PS4 game: **catalog search → best version selection by LLM → link resolution → download → extraction → remote console installation**.
 
 You send the game name (e.g., `Bloodborne`) and the rest happens on its own, with download progress and queue right in the chat.
@@ -320,6 +322,20 @@ start_bot.sh stop_bot.sh background bot control
 | `File did not pass verification` | the `.pkg` is incomplete or corrupted: delete it from the game folder and order again |
 | `PS4_IP not configured` on startup | set `PS4_IP` in `.env` |
 | PS4 does not receive the package | `/status` on the bot; check `PS4_IP`, `PS4_PORT` and DirectPackageInstaller |
+
+## Contribuindo
+
+Contribuições são bem-vindas! Se quiser corrigir bugs, melhorar a documentação, adicionar novos provedores de LLM ou suporte a mais hosts de download, dê uma olhada no [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Antes de enviar um Pull Request, abra uma issue para discutir a mudança (especialmente para mudanças grandes) e rode os testes e o linter:
+
+```bash
+python3 -m unittest discover -s tests
+pip install -e ".[dev]"
+ruff check .
+```
+
+Não versione segredos (`.env`) nem arquivos grandes/logs (`.pkg`, `.rar`, `.zip`, `.7z`, `logs/`, `*.log`, `*.pid`).
 
 ## License
 

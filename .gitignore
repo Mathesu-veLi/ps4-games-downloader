@@ -22,3 +22,7 @@ logs/
 
 # Perfil persistente do navegador que resolve o Turnstile
 .browser-profile/
+
+# Rascunho de limpeza de e-mail (não versionar)
+*.mbox
+ps4-games-downloader-limpeza.mbox
