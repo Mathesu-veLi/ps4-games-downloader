@@ -68,7 +68,7 @@ class CommandsTest(BotTestCase):
         for command in bot.BOT_COMMANDS:
             self.assertTrue(command.description)
             self.assertIn(f"/{command.command} - {command.description}", bot.commands_help())
-        for expected in ("start", "help", "status", "queue", "cancel", "space", "ps4"):
+        for expected in ("start", "help", "status", "queue", "cancel"):
             self.assertIn(expected, names)
 
     async def test_post_init_registra_os_comandos_no_telegram(self):

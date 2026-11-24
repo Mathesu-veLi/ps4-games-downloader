@@ -60,14 +60,13 @@ def _log_cancel_click(user_id: int, event_found: bool) -> None:
 
 
 # Bot commands: registered in Telegram ("/" menu) and listed in help.
+# /status already covers PS4 and disk space, so there are no separate /space or /ps4 commands.
 BOT_COMMANDS = [
     BotCommand("start", "Shows instructions"),
-    BotCommand("ajuda", "Lists commands"),
+    BotCommand("help", "Lists commands"),
     BotCommand("status", "PS4 and disk status"),
-    BotCommand("fila", "Shows orders in queue"),
-    BotCommand("cancelar", "Cancels your orders"),
-    BotCommand("espaco", "Free disk space"),
-    BotCommand("ps4", "Checks if PS4 is online"),
+    BotCommand("queue", "Shows orders in queue"),
+    BotCommand("cancel", "Cancels your orders"),
 ]
 
 
@@ -266,8 +265,8 @@ async def handle_game_request(update: Update, context: ContextTypes.DEFAULT_TYPE
     ahead = job_queue.position(job)
     if ahead:
         await update.message.reply_text(
-            f"⏳ `{query}` entered the queue (position {ahead}). Use /fila to track "
-            "or /cancelar to give up.",
+            f"⏳ `{query}` entered the queue (position {ahead}). Use /queue to track "
+            "or /cancel to give up.",
             parse_mode="Markdown",
         )
 
@@ -870,17 +869,14 @@ def main():
         )
 
     # concurrent_updates: without this the bot only handles the next message/button when the
-    # current download ends, and /fila, /cancelar and the cancel button do not work.
+    # current download ends, and /queue, /cancel and the cancel button do not work.
     app = ApplicationBuilder().token(config.TELEGRAM_BOT_TOKEN).concurrent_updates(True).post_init(post_init).build()
 
     app.add_handler(CommandHandler("start", start_command))
     app.add_handler(CommandHandler("status", status_command))
-    app.add_handler(CommandHandler("help", start_command))
-    app.add_handler(CommandHandler("ajuda", start_command))
-    app.add_handler(CommandHandler("fila", queue_command))
-    app.add_handler(CommandHandler("cancelar", cancel_command))
-    app.add_handler(CommandHandler("espaco", space_command))
-    app.add_handler(CommandHandler("ps4", ps4_command))
+    app.add_handler(CommandHandler("help", start_command))  # alias de /start
+    app.add_handler(CommandHandler("queue", queue_command))
+    app.add_handler(CommandHandler("cancel", cancel_command))
     app.add_handler(CallbackQueryHandler(button_callback_handler))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_game_request))
 

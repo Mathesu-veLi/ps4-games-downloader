@@ -173,12 +173,10 @@ Commands are registered in Telegram's "/" menu automatically on startup.
 | Command | Action |
 | :--- | :--- |
 | *(free text)* | name of the game to download and install |
-| `/fila` | current order and pending orders |
-| `/cancelar` | cancels your orders (interrupts current download and removes queued ones) |
+| `/queue` | current orders and pending orders |
+| `/cancel` | cancels your orders (interrupts current download and removes queued ones) |
 | `/status` | PS4 connection and free space on destination |
-| `/ps4` | only checks if PS4 is online |
-| `/espaco` | free disk space and required minimum |
-| `/start`, `/ajuda`, `/help` | instructions and command list |
+| `/start`, `/help` | instructions and command list |
 
 **Queue and space:** orders are processed one at a time, in order of arrival; whoever orders while another download is in progress receives their queue position. Before accepting (and starting) an order, the bot checks there is at least `MIN_FREE_SPACE_GB` free in `DOWNLOAD_DIR`.
 
