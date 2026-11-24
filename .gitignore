@@ -23,6 +23,9 @@ logs/
 # Perfil persistente do navegador que resolve o Turnstile
 .browser-profile/
 
+# Artefato de build do pacote Python (não versionar)
+*.egg-info/
+
 # Rascunho de limpeza de e-mail (não versionar)
 *.mbox
 ps4-games-downloader-limpeza.mbox
