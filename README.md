@@ -35,19 +35,20 @@ flowchart LR
 
 1. **Busca**: pesquisa o jogo no catálogo (`catalog.py`), com variações da consulta e resultados ordenados por relevância.
 2. **Curadoria por LLM**: `candidates.py` formata as postagens candidatas em blocos por versão e `llm_parser.py` pede ao modelo a escolha, nesta ordem de prioridade:
-   1. dublagem em português;
-   2. legenda em português (versão USA antes da EUR);
-   3. servidor **Akirabox**.
+   1. dublagem no **idioma preferido**;
+   2. legenda no idioma preferido;
+   3. desempate pela **região preferida** (e pela edição mais completa);
+   4. servidor **Akirabox**.
 
-   O modelo também devolve o update mais adequado ao seu console/firmware, as DLCs e a senha dos arquivos.
+   O idioma e a ordem das regiões vêm de `PREFERRED_LANGUAGE` e `PREFERRED_REGIONS` no `config.py` (veja [Idioma e região](#idioma-e-região)). O modelo também devolve o update mais adequado ao seu console/firmware, as DLCs e a senha dos arquivos de cada versão.
 3. **Resolução de links** (`resolver.py`): converte as páginas em URLs diretas.
-   - **Kitsune primeiro**: com `USE_KITSUNE=true` (padrão), o bot tenta resolver pelo navegador aberto com a extensão Kitsune. Se o Kitsune der erro (por exemplo, navegador fechado), cai automaticamente no método sem navegador abaixo.
+   - **Kitsune primeiro**: com `USE_KITSUNE = True` no `config.py` (padrão), o bot tenta resolver pelo navegador aberto com a extensão Kitsune. Se o Kitsune der erro (por exemplo, navegador fechado), cai automaticamente no método sem navegador abaixo.
    - Método sem navegador, para Akirabox: HTTP direto; quando a página só libera o link depois do Cloudflare Turnstile, abre um Chrome real via [patchright](https://github.com/Kaliiiiiiiiii-Vinyzu/patchright-python) (`turnstile_solver.py`). Pastas (`/folder`) são expandidas em um link por arquivo.
    - Links encurtados de agregadores: resolvidos por HTTP (`fastforward.py`).
    - 1fichier: usa o engine do [1fichier-dl-cli](https://github.com/Mathesu-veLi/1fichier-dl) (opcional).
 4. **Download** (`downloader.py`, `item_downloader.py`): veja [Estratégia de download](#estratégia-de-download).
 5. **Extração** (`extractor.py`): descompacta `.rar` (inclusive multi-partes), `.zip` e `.7z` com a senha informada pela LLM e apaga os compactados para liberar disco.
-6. **Instalação** (`ps4_installer.py`): confere se o PS4 está online e envia Base → Update → DLCs ao `DirectPackageInstaller.Desktop`. Se o console estiver desligado, o bot avisa no Telegram e espera você ligá-lo por um botão.
+6. **Instalação** (`ps4_installer.py`): antes de enviar, `pkg_verify.py` confere cada `.pkg` (cabeçalho, download completo e, opcionalmente, SHA-256); depois confere se o PS4 está online e envia Base → Update → DLCs ao `DirectPackageInstaller.Desktop`. Se o console estiver desligado, o bot avisa no Telegram e espera você ligá-lo por um botão.
 
 Pacotes `.pkg` já baixados por completo na pasta do jogo são pulados; downloads interrompidos (arquivos `.aria2` / `.unfinished`) são retomados.
 
@@ -80,7 +81,7 @@ cd ps4-games-downloader
 
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -e .
 
 cp .env.example .env
 ```
@@ -95,8 +96,8 @@ git clone https://github.com/Mathesu-veLi/1fichier-dl.git ~/Projects/1fichier-dl
 
 A configuração é dividida em dois lugares:
 
-- **`.env`** — apenas segredos (nunca versionado);
-- **`config.py`** — todo o resto (rede, caminhos, LLM, aria2c, Turnstile, logs).
+- **`.env`** — segredos e dados específicos da sua máquina, como IP e diretórios (nunca versionado; modelo em `.env.example`);
+- **`config.py`** — preferências e valores do projeto (console, idioma, LLM, limites).
 
 ### `.env`
 
@@ -105,21 +106,43 @@ A configuração é dividida em dois lugares:
 | `TELEGRAM_BOT_TOKEN` | token do bot |
 | `TELEGRAM_ALLOWED_USERS` | IDs autorizados, separados por vírgula. **Vazio = qualquer pessoa pode usar o bot**; preencha sempre |
 | `LLM_API_KEY` | chave do provedor de LLM |
-| `USE_KITSUNE` | `true` (padrão): tenta o Kitsune primeiro e cai no método sem navegador se ele falhar; `false`: vai direto ao método sem navegador |
+| `PS4_IP` | IP do PS4 na rede local (**obrigatório**) |
+| `PC_IP` | IP do PC que roda o bot (vazio = detectado automaticamente) |
+| `DOWNLOAD_DIR` | pasta de download (padrão: `downloads/` do projeto) |
+| `DIRECT_PACKAGE_INSTALLER_PATH` | executável do `DirectPackageInstaller.Desktop` (**obrigatório**) |
+| `FICHIER_DL_CLI_DIR` | clone do 1fichier-dl-cli (opcional; padrão `~/Projects/1fichier-dl-cli`) |
+
+Caminhos aceitam `~`. Não há senha global para arquivos: cada arquivo usa a senha descrita na própria página do jogo, que a LLM extrai.
 
 ### `config.py`
 
 | Grupo | Principais opções |
 | :--- | :--- |
-| Console | `PS4_MODEL`, `PS4_IP`, `PS4_PORT`, `PS4_FIRMWARE`, `PS4_HEN_VERSION` |
-| Rede | `PC_IP` (detectado automaticamente; defina `_PC_IP_FIXO` para fixar), `DPI_PORT` |
-| Armazenamento | `DOWNLOAD_DIR`, `DIRECT_PACKAGE_INSTALLER_PATH` |
-| Download | `ARIA2C_MAX_CONNECTIONS`, `ARIA2C_SPLIT`, `FICHIER_DL_*` |
+| Console | `PS4_MODEL`, `PS4_PORT`, `PS4_FIRMWARE`, `PS4_HEN_VERSION`, `DPI_PORT` |
+| Idioma e região | `PREFERRED_LANGUAGE`, `PREFERRED_REGIONS` |
+| Armazenamento | `MIN_FREE_SPACE_GB`, `VERIFY_PKG_HASH` |
+| Download | `ARIA2C_MAX_CONNECTIONS`, `ARIA2C_SPLIT` |
+| Resolução de links | `USE_KITSUNE` |
 | LLM | `LLM_PROVIDER`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_FALLBACK_MODELS` |
-| Turnstile | `TURNSOLVE_BROWSER_TYPE`, `TURNSOLVE_HEADLESS`, `TURNSOLVE_VIRTUAL_DISPLAY`, `TURNSOLVE_PROFILE_DIR`, `TURNSOLVE_TIMEOUT` |
 | Logs | `LOGS_DIR`, `LOG_LEVEL` |
 
-Ajuste ao menos `PS4_IP`, `PS4_MODEL`, `PS4_FIRMWARE`, `DOWNLOAD_DIR` e `DIRECT_PACKAGE_INSTALLER_PATH` para o seu ambiente. Para achar o instalador:
+Os parâmetros do Turnstile (Chrome visível em display virtual, perfil em `.browser-profile/`, 60 s de timeout) e do 1fichier-dl (sem proxy, sem sobrescrever) ficam fixos no código, porque não há motivo para ajustá-los por usuário.
+
+### Idioma e região
+
+```python
+# config.py
+PREFERRED_LANGUAGE = "Português (PT-BR)"   # texto livre: "Inglês", "Espanhol", "Japonês"...
+PREFERRED_REGIONS = [Region.USA, Region.EUR, Region.JPN, Region.ASIA]  # a primeira é a preferida
+```
+
+Os dois valores entram direto no prompt da LLM, então valem para dublagem, legendas e desempate de região. Exemplo para quem prefere versões japonesas: `PREFERRED_REGIONS = [Region.JPN, Region.ASIA, Region.USA, Region.EUR]`.
+
+### `USE_KITSUNE`
+
+`True` (padrão) tenta o Kitsune primeiro; se ele falhar (por exemplo, com o navegador fechado), o bot usa o método sem navegador. `False` vai direto ao método sem navegador. Está no `config.py` porque não é um segredo.
+
+Defina ao menos `PS4_IP` e `DIRECT_PACKAGE_INSTALLER_PATH` no `.env` e ajuste `PS4_MODEL` e `PS4_FIRMWARE` no `config.py`. Para achar o instalador:
 
 ```bash
 find / -name "DirectPackageInstaller.Desktop" 2>/dev/null
@@ -142,13 +165,21 @@ Ou em primeiro plano:
 .venv/bin/python main.py --bot
 ```
 
+Os comandos são registrados no menu "/" do Telegram automaticamente ao iniciar.
+
 | Comando | Ação |
 | :--- | :--- |
 | *(texto livre)* | nome do jogo a baixar e instalar |
+| `/fila` | pedido em andamento e pedidos aguardando |
+| `/cancelar` | cancela seus pedidos (interrompe o download atual e remove os da fila) |
 | `/status` | conexão com o PS4 e espaço livre no destino |
-| `/start`, `/help` | instruções |
+| `/ps4` | só verifica se o PS4 está online |
+| `/espaco` | espaço livre em disco e o mínimo exigido |
+| `/start`, `/ajuda`, `/help` | instruções e lista de comandos |
 
-O cancelamento por botão interrompe a fila inteira e impede a instalação no PS4.
+**Fila e espaço:** os pedidos são processados um por vez, na ordem de chegada; quem pede com outro download em andamento recebe a posição na fila. Antes de aceitar (e de começar) um pedido, o bot confere se há pelo menos `MIN_FREE_SPACE_GB` livres em `DOWNLOAD_DIR`.
+
+**Avisos:** ao terminar os downloads de um jogo o bot envia uma mensagem nova, que gera notificação no celular. O botão "Cancelar download" também interrompe a instalação no PS4.
 
 ### CLI
 
@@ -226,7 +257,16 @@ Em ordem cronológica, ele registra: contexto do ambiente (console, firmware, LL
 python3 -m unittest discover -s tests
 ```
 
-A suíte (88 testes) usa dublês para rede, navegador, Kitsune e 1fichier-dl. Os testes que dependem de `aria2c` e `curl` são ignorados quando eles não estão instalados.
+A suíte (184 testes) usa dublês para rede, navegador, Kitsune, Telegram e 1fichier-dl. Os testes que dependem de `aria2c` e `curl` são ignorados quando eles não estão instalados.
+
+O lint usa o [ruff](https://docs.astral.sh/ruff/) (configurado no `pyproject.toml`):
+
+```bash
+pip install -e ".[dev]"
+ruff check .
+```
+
+O workflow `.github/workflows/ci.yml` roda o ruff e os testes a cada push e pull request.
 
 Para entender recusas (403/429) sem baixar o arquivo:
 
@@ -243,7 +283,8 @@ O script mostra a resposta do servidor para cada combinação de ferramenta, Use
 
 ```
 main.py                  ponto de entrada (CLI e --bot)
-bot.py                   bot do Telegram: fila, progresso, cancelamento
+bot.py                   bot do Telegram: comandos, progresso, notificações
+job_queue.py             fila FIFO de pedidos e cancelamento
 catalog.py               busca no catálogo
 candidates.py            formatação das postagens candidatas
 llm_parser.py            provedores de LLM e escolha da versão
@@ -255,9 +296,12 @@ fichier_downloader.py    engine do 1fichier-dl-cli
 item_downloader.py       download de itens compartilhado entre bot e CLI
 extractor.py             unrar / 7z
 ps4_installer.py         DirectPackageInstaller e checagem do PS4
+pkg_verify.py            verificação do .pkg antes do envio
 logger_utils.py          logs por solicitação, com máscara de segredos
 telegram_utils.py        escape de Markdown e edição tolerante a falhas
-config.py                configuração do ambiente
+config.py                preferências do projeto (lê o .env)
+pyproject.toml           dependências diretas e configuração do ruff
+.github/workflows/       CI (ruff e testes)
 scripts/                 ferramentas de diagnóstico
 tests/                   testes automatizados
 start_bot.sh stop_bot.sh controle do bot em segundo plano
@@ -269,8 +313,11 @@ start_bot.sh stop_bot.sh controle do bot em segundo plano
 | :--- | :--- |
 | `Ambiente não está preparado` ao iniciar | instale o binário citado ou corrija o caminho em `config.py` |
 | HTTP 403 no download | rode `scripts/diagnostico_akirabox.py`; link expirado e bloqueio de IP têm sinais diferentes no log |
-| `Kitsune falhou ... Tentando método sem navegador` no log | esperado quando o navegador não está aberto; abra-o com a extensão para usar o Kitsune ou defina `USE_KITSUNE=false` |
-| Turnstile não passa | confirme o Chrome instalado e, no Linux, o `Xvfb`; teste com `TURNSOLVE_HEADLESS = False` |
+| `Kitsune falhou ... Tentando método sem navegador` no log | esperado quando o navegador não está aberto; abra-o com a extensão para usar o Kitsune ou defina `USE_KITSUNE = False` no `config.py` |
+| Turnstile não passa | confirme o Google Chrome instalado e, no Linux, o `Xvfb` (a janela abre em um display virtual); veja os arquivos `akirabox-turnstile-*` salvos em `logs/` |
+| `Espaço insuficiente` ao pedir um jogo | libere espaço em `DOWNLOAD_DIR` ou ajuste `MIN_FREE_SPACE_GB` |
+| `O arquivo não passou na verificação` | o `.pkg` está incompleto ou corrompido: apague-o da pasta do jogo e peça de novo |
+| `PS4_IP não configurado` ao iniciar | defina `PS4_IP` no `.env` |
 | PS4 não recebe o pacote | `/status` no bot; confira `PS4_IP`, `PS4_PORT` e o DirectPackageInstaller |
 
 ## Licença
