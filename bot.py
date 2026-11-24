@@ -3,6 +3,7 @@ import logging
 import re
 import shutil
 from pathlib import Path
+from typing import Optional
 
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
@@ -19,12 +20,15 @@ import config
 import extractor
 import item_downloader
 import llm_parser
+import ps4_http_server
 import ps4_installer
+import ps4_rpi_client
 import resolver
 from job_queue import STATUS_RUNNING, Job, JobQueue
 from logger_utils import GameLogger
 from pkg_verify import PkgVerificationError
 from telegram_utils import md_escape, safe_edit
+import install_state
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO
@@ -663,19 +667,9 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
             return
 
         failed_note = f"\n⚠️ Failed: {len(failed_items)} item(s)." if failed_items else ""
-        await notify(
-            context,
-            update.effective_chat.id,
-            f"✅ Download of *{md_escape(parsed.title)}* completed.{failed_note}",
-        )
 
         # 5. Installation on PS4
         glog.section("5. Installation on PS4")
-        await safe_edit(
-            status_msg,
-            f"{summary_text}\n\n✅ All files have been downloaded and extracted!\n🕹️ Checking connection with PS4...",
-            parse_mode="Markdown"
-        )
 
         ps4_online = ps4_installer.is_ps4_online()
         glog.log(f"PS4 online: {ps4_online}")
@@ -701,8 +695,27 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
             )
             return
 
-        # If PS4 is already on, start sending
-        await run_ps4_installation(status_msg, ordered_pkg_files, parsed.title, glog=glog)
+        # PS4 is online: notify download complete (msg 2 — generates notification)
+        # and remove the status message (msg 1) so the chat stays clean.
+        await notify(
+            context,
+            update.effective_chat.id,
+            f"✅ Download de *{md_escape(parsed.title)}* concluído.{failed_note}",
+        )
+        try:
+            await status_msg.delete()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Could not delete status_msg (msg 1): {exc}")
+
+        # Start installation with a fresh progress message (msg 3).
+        await run_ps4_installation(
+            context,
+            update.effective_chat.id,
+            ordered_pkg_files,
+            parsed.title,
+            glog=glog,
+            user_id=update.effective_user.id,
+        )
         finish_status = "INSTALLATION_TRIGGERED"
 
     except Exception as e:
@@ -717,58 +730,207 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
 
 
 async def run_ps4_installation(
-    status_msg,
+    context: ContextTypes.DEFAULT_TYPE,
+    chat_id: int,
     pkgs: list[Path],
     game_title: str,
     glog: GameLogger | None = None,
+    user_id: Optional[int] = None,
 ):
-    """Sends all PKGs in order to the PS4."""
+    """Sends all PKGs in order to the PS4.
+
+    Creates a fresh progress message (msg 3) for the installation flow and a
+    separate completion message (msg 4) when done. Msg 3 is deleted after msg 4
+    is sent so the chat stays clean.
+
+    Persists install state (task_id, pkg path, percent) so that, if the bot is
+    restarted mid-installation, it can resume tracking from where it left off.
+    State is removed when the installation finishes (success or failure).
+    """
     if glog:
         glog.section(f"Sending PKGs to PS4: {game_title}")
         glog.log_json("Files to be sent", [str(p) for p in pkgs], section="ps4")
 
-    for idx, pkg in enumerate(pkgs, start=1):
-        if glog:
-            size_mb = pkg.stat().st_size / (2**20) if pkg.exists() else 0
-            glog.log(f"Sending {idx}/{len(pkgs)}: {pkg.name} ({size_mb:.1f} MB)", section="ps4")
+    # Ordena pacotes: jogo base -> update -> DLCs (ordem recomendada para instalação).
+    pkgs = ps4_installer.sort_pkgs_for_installation(pkgs)
 
-        await safe_edit(
-            status_msg,
-            f"🚀 **Sending to PS4 ({idx}/{len(pkgs)}):**\n`{pkg.name}`\n\nWait...",
-            parse_mode="Markdown"
+    # Start DirectPackageInstaller headless once to keep port 8080 open.
+    # Quando o Remote PKG Installer está habilitado, o DPI não é necessário:
+    # o PS4 baixa o .pkg sozinho via HTTP servido pelo PC.
+    if config.PS4_RPI_ENABLED:
+        glog and glog.log("Remote PKG Installer enabled; skipping DirectPackageInstaller.", section="ps4")
+        dpi_started = True
+    else:
+        dpi_started = await ps4_installer.start_dpi_headless()
+        if dpi_started:
+            glog and glog.log("DirectPackageInstaller started headless on port 8080.", section="ps4")
+        else:
+            glog and glog.log("Could not start DPI headless; port 8080 may not be open.", section="ps4")
+
+    # Cria a mensagem de progresso da instalação (msg 3).
+    install_msg = await context.bot.send_message(
+        chat_id=chat_id,
+        text="🕹️ **Conectando com PS4...**\nAguardando resposta do console...",
+        parse_mode="Markdown",
+    )
+
+    # Flag para salvar o estado apenas na primeira vez que recebemos o task_id.
+    _state_saved = False
+    _saved_task_id: Optional[int] = None
+
+    # Callback de progresso de instalação (só usado pelo caminho RPI).
+    # Atualiza a mensagem de progresso (msg 3) com porcentagem, bytes e ETA,
+    # e persiste o percentual para possível retomada após reinício do bot.
+    async def on_install_progress(task_id: int, percent: int, transferred: int, total: int, eta: int) -> None:
+        nonlocal _state_saved
+        from downloader import format_size, format_eta
+
+        # Salva o estado na primeira vez que recebemos o task_id do PS4,
+        # para permitir retomada se o bot reiniciar no meio da instalação.
+        if not _state_saved and user_id is not None:
+            st = install_state.InstallState(
+                task_id=task_id,
+                pkg_path=str(pkg_path_atual),
+                pkg_name=pkg_name,
+                game_title=game_title,
+                chat_id=chat_id,
+                user_id=user_id,
+                percent=percent,
+                started_at="",
+            )
+            install_state.save_state(st)
+            _state_saved = True
+            _saved_task_id = task_id
+
+        bar_len = 20
+        filled = int(bar_len * percent / 100)
+        bar = "█" * filled + "░" * (bar_len - filled)
+        trans_s = format_size(transferred) if transferred else "0 B"
+        total_s = format_size(total) if total else "0 B"
+        eta_s = format_eta(eta) if eta else "--"
+        text = (
+            f"🚀 **Instalando no PS4 ({pkg_idx}/{len(pkgs)}):**\n"
+            f"`{pkg_name}`\n\n"
+            f"[{bar}] {percent}%\n"
+            f"📦 {trans_s} / {total_s}\n"
+            f"⏱️ ETA: {eta_s}\n"
+            f"🆔 Task: #{task_id}"
         )
         try:
-            success = await ps4_installer.send_pkg_to_ps4(pkg)
-        except PkgVerificationError as exc:
+            await safe_edit(install_msg, text, parse_mode="Markdown")
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"Could not edit install progress message: {e}")
+
+        # Persiste o percentual para retomada após reinício do bot.
+        install_state.update_percent(task_id, percent)
+
+    try:
+        for idx, pkg in enumerate(pkgs, start=1):
             if glog:
-                glog.log(f"PKG verification failed: {exc}", section="ps4")
+                size_mb = pkg.stat().st_size / (2**20) if pkg.exists() else 0
+                glog.log(f"Sending {idx}/{len(pkgs)}: {pkg.name} ({size_mb:.1f} MB)", section="ps4")
+
+            # Captura idx, nome e caminho do pkg no closure do callback.
+            pkg_idx = idx
+            pkg_name = pkg.name
+            pkg_path_atual = str(pkg)
+
+            # Monta a URL HTTP do .pkg (inicia o servidor local se necessário) para
+            # poder consultar o PS4 se o pacote já está instalado.
+            try:
+                pkg_url = ps4_http_server.build_pkg_url(pkg, port=config.RPI_HTTP_PORT)
+            except FileNotFoundError as exc:
+                if glog:
+                    glog.log(f".pkg not found: {exc}", section="ps4")
+                await safe_edit(
+                    install_msg,
+                    f"❌ **The file was not found and was not sent to PS4:**\n`{md_escape(str(exc))}`\n\n"
+                    "Delete the file from the game folder and request download again.",
+                    parse_mode="Markdown"
+                )
+                return
+
+            # Verifica se o PKG já está instalado no PS4 antes de enviar.
+            already = await ps4_installer.is_pkg_installed_on_ps4(pkg, pkg_url)
+            if already is True:
+                if glog:
+                    glog.log(f"PKG already installed on PS4, skipping: {pkg.name}", section="ps4")
+                await safe_edit(
+                    install_msg,
+                    f"⏭️ **{pkg.name}** já está instalado no PS4, pulando.",
+                    parse_mode="Markdown"
+                )
+                ps4_http_server.stop_http_server()
+                await asyncio.sleep(1)
+                continue
+            elif already is None:
+                if glog:
+                    glog.log(f"Could not check PS4 install status for {pkg.name}; proceeding anyway.", section="ps4", level="WARNING")
+
             await safe_edit(
-                status_msg,
-                f"❌ **The file did not pass verification and was not sent to PS4:**\n`{md_escape(str(exc))}`\n\n"
-                "Delete the file from the game folder and request download again.",
+                install_msg,
+                f"🚀 **Enviando para PS4 ({idx}/{len(pkgs)}):**\n`{pkg.name}`\n\nAguarde...",
                 parse_mode="Markdown"
             )
-            return
+            try:
+                success = await ps4_installer.send_pkg_to_ps4(
+                    pkg,
+                    progress_callback=on_install_progress if config.PS4_RPI_ENABLED else None,
+                )
+            except PkgVerificationError as exc:
+                if glog:
+                    glog.log(f"PKG verification failed: {exc}", section="ps4")
+                if _saved_task_id is not None:
+                    install_state.remove_state(_saved_task_id)
+                await safe_edit(
+                    install_msg,
+                    f"❌ **The file did not pass verification and was not sent to PS4:**\n`{md_escape(str(exc))}`\n\n"
+                    "Delete the file from the game folder and request download again.",
+                    parse_mode="Markdown"
+                )
+                return
+            if glog:
+                glog.log(f"Send result for {pkg.name}: {'success' if success else 'warning/error'}", section="ps4")
+            if not success:
+                if _saved_task_id is not None:
+                    install_state.remove_state(_saved_task_id)
+                await safe_edit(
+                    install_msg,
+                    f"⚠️ Installer returned a warning when sending `{pkg.name}`. Check the PS4 screen.",
+                    parse_mode="Markdown"
+                )
+                await asyncio.sleep(2)
+
         if glog:
-            glog.log(f"Send result for {pkg.name}: {'success' if success else 'warning/error'}", section="ps4")
-        if not success:
-            await safe_edit(
-                status_msg,
-                f"⚠️ DirectPackageInstaller returned a warning when sending `{pkg.name}`. Check the PS4 screen.",
-                parse_mode="Markdown"
-            )
-            await asyncio.sleep(2)
+            glog.log(f"All {len(pkgs)} PKGs were transmitted to the PS4.", section="ps4")
 
-    if glog:
-        glog.log(f"All {len(pkgs)} PKGs were transmitted to the PS4.", section="ps4")
+        # Mensagem de conclusão (msg 4).
+        complete_msg = await context.bot.send_message(
+            chat_id=chat_id,
+            text=(
+                "🎉 **Instalação concluída!**\n\n"
+                f"O jogo **{game_title}** ({len(pkgs)} arquivo(s)) foi instalado no PS4.\n"
+                "Acompanhe a conclusão na tela de downloads do console."
+            ),
+            parse_mode="Markdown",
+        )
 
-    await safe_edit(
-        status_msg,
-        "🎉 **Installation triggered successfully!**\n\n"
-        f"The game **{game_title}** ({len(pkgs)} files) was transmitted to PS4.\n"
-        "Track installation completion on the console download screen.",
-        parse_mode="Markdown"
-    )
+        # Remove o estado persistido da instalação (já terminou).
+        # Tenta obter o último task_id salvo para remover.
+        for st in install_state.list_states():
+            if st.chat_id == chat_id and st.game_title == game_title:
+                install_state.remove_state(st.task_id)
+                break
+
+        # Remove a mensagem de progresso (msg 3) após enviar a de conclusão (msg 4).
+        try:
+            await install_msg.delete()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Could not delete install_msg (msg 3): {exc}")
+    finally:
+        await ps4_installer.stop_dpi_headless()
+        if glog:
+            glog.log("DirectPackageInstaller headless stopped.", section="ps4")
 
 
 async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -838,7 +1000,14 @@ async def button_callback_handler(update: Update, context: ContextTypes.DEFAULT_
                 )
                 return
 
-            await run_ps4_installation(query.message, pkgs, game_title, glog=glog)
+            await run_ps4_installation(
+                context,
+                query.message.chat.id,
+                pkgs,
+                game_title,
+                glog=glog,
+                user_id=user.id,
+            )
             pending_installations.pop(user_id, None)
             finish_status = "INSTALLATION_TRIGGERED"
         except Exception as e:
@@ -854,6 +1023,67 @@ async def post_init(app) -> None:
         await app.bot.set_my_commands(BOT_COMMANDS)
     except Exception as exc:
         logger.warning(f"Could not register commands in Telegram: {exc}")
+
+    # Recupera instalações que estavam em andamento antes de o bot reiniciar.
+    # Se o PS4 ainda estiver respondendo com progresso para algum task_id salvo,
+    # notifica o chat correspondente de que a instalação retomou.
+    try:
+        await _recover_pending_installations(app)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"Could not recover pending installations: {exc}")
+
+
+async def _recover_pending_installations(app) -> None:
+    """Tenta retomar instalações RPI que estavam em andamento antes do reinício.
+
+    Para cada estado salvo em disco, consulta o PS4 via /api/get_task_progress.
+    Se o console ainda souber da tarefa e ela não completou, envia uma mensagem
+    ao chat informando que a instalação foi retomada.
+    """
+    states = install_state.list_states()
+    if not states:
+        return
+
+    ps4_online = ps4_installer.is_ps4_online()
+    if not ps4_online:
+        logger.warning("PS4 is offline; cannot recover pending installations.")
+        return
+
+    for st in states:
+        try:
+            progress = await ps4_rpi_client.get_task_progress(
+                config.PS4_IP, st.task_id, port=config.PS4_RPI_PORT
+            )
+            if not progress or progress.get("status") != "success":
+                # O PS4 não conhece mais essa tarefa (app fechou ou console reiniciou).
+                install_state.remove_state(st.task_id)
+                continue
+
+            percent = progress.get("progress_percent", 0)
+            if percent >= 100:
+                # Já terminou, remove o estado.
+                install_state.remove_state(st.task_id)
+                continue
+
+            # Ainda está em andamento: notifica o chat.
+            await app.bot.send_message(
+                chat_id=st.chat_id,
+                text=(
+                    f"🔄 **Instalação retomada após reinício do bot**\n\n"
+                    f"Jogo: **{st.game_title}**\n"
+                    f"Arquivo: `{st.pkg_name}`\n"
+                    f"Progresso: **{percent}%**\n"
+                    f"Task: #{st.task_id}\n\n"
+                    f"Acompanhe abaixo."
+                ),
+                parse_mode="Markdown",
+            )
+            logger.info(
+                "Recovered pending install: task #%s - %s (%s%%) - chat %s",
+                st.task_id, st.pkg_name, percent, st.chat_id,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Could not recover install state task #{st.task_id}: {exc}")
 
 
 def main():

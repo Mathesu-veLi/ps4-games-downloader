@@ -32,7 +32,7 @@ flowchart LR
     C --> D[Resolves links<br/>Akirabox / 1fichier / shorteners]
     D --> E[Download<br/>aria2c / curl / 1fichier-dl]
     E --> F[Extraction<br/>unrar / 7z]
-    F --> G[PS4 installation<br/>DirectPackageInstaller]
+    F --> G[PS4 installation<br/>Remote PKG Installer<br/>(fallback: DirectPackageInstaller)]
 ```
 
 1. **Search**: searches for the game in the catalog (`catalog.py`), with query variations and results sorted by relevance.
@@ -50,7 +50,11 @@ flowchart LR
    - 1fichier: uses the [1fichier-dl-cli](https://github.com/Mathesu-veLi/1fichier-dl) engine (optional).
 4. **Download** (`downloader.py`, `item_downloader.py`): see [Download strategy](#download-strategy).
 5. **Extraction** (`extractor.py`): extracts `.rar` (including multi-part), `.zip` and `.7z` with the password provided by the LLM and deletes the archives to free disk space.
-6. **Installation** (`ps4_installer.py`): before sending, `pkg_verify.py` checks each `.pkg` (header, complete download and, optionally, SHA-256); then it checks if the PS4 is online and sends Base → Update → DLCs to `DirectPackageInstaller.Desktop`. If the console is off, the bot warns on Telegram and waits for you to turn it on via a button.
+6. **Installation** (`ps4_installer.py`): before sending, `pkg_verify.py` checks each `.pkg` (header, complete download and, optionally, SHA-256); then it checks if the PS4 is online and installs Base → Update → DLCs.
+
+   By default it uses **Remote PKG Installer** (homebrew running on the PS4, port 12801): the PC serves the `.pkg` via a local HTTP server and the PS4 downloads and installs it itself. This avoids the GoldHEN bin loader server, which closes after a single connection and needs to be toggled.
+
+   Set `PS4_RPI_ENABLED=false` in `.env` to fall back to `DirectPackageInstaller.Desktop` (the original PC-side sender). If the console is off, the bot warns on Telegram and waits for you to turn it on via a button.
 
 Fully downloaded `.pkg` packages already in the game folder are skipped; interrupted downloads (`.aria2` / `.unfinished` files) are resumed.
 
@@ -112,8 +116,13 @@ Configuration is divided into two places:
 | `PS4_IP` | PS4 IP on the local network (**required**) |
 | `PC_IP` | IP of the PC running the bot (empty = detected automatically) |
 | `DOWNLOAD_DIR` | download folder (default: project's `downloads/`) |
-| `DIRECT_PACKAGE_INSTALLER_PATH` | `DirectPackageInstaller.Desktop` executable (**required**) |
+| `DIRECT_PACKAGE_INSTALLER_PATH` | `DirectPackageInstaller.Desktop` executable (**required** when `PS4_RPI_ENABLED=false`) |
 | `FICHIER_DL_CLI_DIR` | 1fichier-dl-cli clone (optional; default `~/Projects/1fichier-dl-cli`) |
+| `PS4_RPI_ENABLED` | Use Remote PKG Installer on PS4 instead of DirectPackageInstaller (default: `true`) |
+| `PS4_RPI_PORT` | Remote PKG Installer port on the PS4 (default: `12801`) |
+| `RPI_HTTP_PORT` | Local HTTP server port on the PC serving `.pkg` files (default: `8081`) |
+| `RPI_CALL_EXIT_ON_FINISH` | Call `/api/exit` on the PS4 after each install (default: `false`) |
+| `RPI_WAIT_FOR_COMPLETION` | Poll progress until installation completes (default: `true`) |
 
 Paths accept `~`. There is no global password for files: each file uses the password described on the game's own page, which the LLM extracts.
 
