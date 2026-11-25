@@ -801,6 +801,7 @@ async def resolve_1fichier_link_engine(
 
 # File servers that may appear on DownloadGamePS3 aggregator pages.
 _FILE_HOST_PATTERNS = (
+    r"https?://(?:www\.)?akirabox\.(?:com|to)/[A-Za-z0-9]+/file",
     r"https?://(?:www\.)?1fichier\.com/\?[A-Za-z0-9]+(?:&[^\s\"'<>]*)?",
     r"https?://(?:www\.)?ranoz?\.gg/file/[A-Za-z0-9]+",
     r"https?://(?:www\.)?mediafire\.com/(?:file|file_premium|download)[^\s\"'<>]*",
@@ -808,6 +809,24 @@ _FILE_HOST_PATTERNS = (
     r"https?://(?:www\.)?vikingfile\.com/[^\s\"'<>]+",
     r"https?://(?:www\.)?uptobox\.com/[^\s\"'<>]+",
 )
+
+# Hosts the downloader can fetch with aria2c, best first. Akirabox is the user's
+# preference; 1fichier limits speed and downloads per IP. Pages of other hosts
+# (Mediafire, Ranoz, ...) are not resolved to a file yet, so they go last.
+_HOST_PREFERENCE = ("akirabox", "vikingfile", "1fichier")
+
+
+def _order_by_host_preference(links: list[str]) -> list[str]:
+    """Stable sort: preferred hosts first, the rest in page order."""
+
+    def rank(link: str) -> int:
+        lowered = link.lower()
+        for position, host in enumerate(_HOST_PREFERENCE):
+            if host in lowered:
+                return position
+        return len(_HOST_PREFERENCE)
+
+    return sorted(links, key=rank)
 
 
 def _extract_file_host_links(links: list[dict], text: str) -> list[str]:
@@ -837,9 +856,19 @@ def _extract_file_host_links(links: list[dict], text: str) -> list[str]:
 
 
 async def resolve_downloadgameps3_link(url: str, max_retries: int = 3) -> str:
+    """Returns the preferred host link of a downloadgameps3.net/com page."""
+    links = await resolve_downloadgameps3_links(url, max_retries=max_retries)
+    return links[0]
+
+
+async def resolve_downloadgameps3_links(url: str, max_retries: int = 3) -> list[str]:
     """
-    Accesses a downloadgameps3.net/com page and extracts the real download link
-    (1fichier, ranoz.gg, mediafire, etc.).
+    Accesses a downloadgameps3.net/com page and extracts every host link it lists
+    (Akirabox, VikingFile, 1fichier, ranoz.gg, mediafire, etc.), best host first.
+
+    Hosts protect their files differently (Turnstile, shorteners), so callers try
+    each link in order until one downloads. The links are still the hosts' own
+    pages: each one needs its host-specific resolution.
 
     Tries Kitsune first (when USE_KITSUNE=true). If Kitsune raises an error,
     falls back to direct HTTP method with FastForward to resolve shorteners.
@@ -849,7 +878,7 @@ async def resolve_downloadgameps3_link(url: str, max_retries: int = 3) -> str:
     # Path with Kitsune (Zen Browser open with extension).
     if config.USE_KITSUNE and _KITSUNE_AVAILABLE:
         try:
-            return await _resolve_downloadgameps3_link_kitsune(url, max_retries)
+            return _order_by_host_preference(await _resolve_downloadgameps3_links_kitsune(url, max_retries))
         except Exception as exc:
             last_error = exc
             logger.warning(
@@ -859,7 +888,7 @@ async def resolve_downloadgameps3_link(url: str, max_retries: int = 3) -> str:
 
     # Caminho sem Kitsune (HTTP direto + FastForward).
     try:
-        return await _resolve_downloadgameps3_link_direct(url, max_retries)
+        return _order_by_host_preference(await _resolve_downloadgameps3_links_direct(url, max_retries))
     except Exception as exc:
         if last_error:
             raise RuntimeError(
@@ -868,8 +897,8 @@ async def resolve_downloadgameps3_link(url: str, max_retries: int = 3) -> str:
         raise
 
 
-async def _resolve_downloadgameps3_link_kitsune(url: str, max_retries: int) -> str:
-    """Resolves DownloadGamePS3 page using Kitsune (Zen Browser)."""
+async def _resolve_downloadgameps3_links_kitsune(url: str, max_retries: int) -> list[str]:
+    """Resolves DownloadGamePS3 page using Kitsune (Zen Browser), returning every host link."""
     _ensure_kitsune()
 
     logger.info(f"Resolving DownloadGamePS3 page via Kitsune: {url}")
@@ -891,9 +920,9 @@ async def _resolve_downloadgameps3_link_kitsune(url: str, max_retries: int) -> s
             found = _extract_file_host_links(links, text)
             if found:
                 logger.info(
-                    f"Download link found on DownloadGamePS3 page: {found[0][:80]}..."
+                    f"Download links found on DownloadGamePS3 page: {len(found)} host(s)"
                 )
-                return found[0]
+                return found
 
             needs_user = _needs_human_check(tab_id)
             if needs_user:
@@ -902,7 +931,7 @@ async def _resolve_downloadgameps3_link_kitsune(url: str, max_retries: int) -> s
                 )
 
         raise RuntimeError(
-            f"Could not find download link on page: {url}"
+            f"Could not find download links on page: {url}"
         )
 
     finally:
@@ -913,8 +942,8 @@ async def _resolve_downloadgameps3_link_kitsune(url: str, max_retries: int) -> s
                 logger.warning(f"Error closing tab {tab_id}: {e}")
 
 
-async def _resolve_downloadgameps3_link_direct(url: str, max_retries: int) -> str:
-    """Resolves DownloadGamePS3 page using direct HTTP + FastForward."""
+async def _resolve_downloadgameps3_links_direct(url: str, max_retries: int) -> list[str]:
+    """Resolves DownloadGamePS3 page using direct HTTP + FastForward, returning every host link."""
     logger.info(f"Resolving DownloadGamePS3 page via direct HTTP: {url}")
 
     last_error: Optional[Exception] = None
@@ -926,16 +955,16 @@ async def _resolve_downloadgameps3_link_direct(url: str, max_retries: int) -> st
             shortlink = resolve_shortlink(html, url)
             if shortlink:
                 logger.info(f"Encurtador resolvido: {shortlink}")
-                return shortlink
+                return [shortlink]
 
             links = _extract_links_from_html(html, url)
             text = BeautifulSoup(html, "html.parser").get_text(" ", strip=True)
             found = _extract_file_host_links(links, text)
             if found:
                 logger.info(
-                    f"Download link found on DownloadGamePS3 page: {found[0][:80]}..."
+                    f"Download links found on DownloadGamePS3 page: {len(found)} host(s)"
                 )
-                return found[0]
+                return found
 
             last_error = RuntimeError(
                 f"No hosting link found on attempt {attempt + 1}"
@@ -948,7 +977,7 @@ async def _resolve_downloadgameps3_link_direct(url: str, max_retries: int) -> st
 
     if last_error:
         raise last_error
-    raise RuntimeError(f"Could not find download link on page: {url}")
+    raise RuntimeError(f"Could not find download links on page: {url}")
 
 
 def _is_vikingfile_url(url: str) -> bool:

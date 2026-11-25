@@ -173,5 +173,82 @@ class VikingfileUrlTest(unittest.TestCase):
         self.assertFalse(resolver._is_vikingfile_direct_file_url(VIKING_PAGE))
 
 
+class ExtractFileHostLinksTest(unittest.TestCase):
+    def test_reconhece_a_pagina_de_arquivo_do_akirabox(self):
+        links = [{"href": "https://akirabox.com/AbC123/file"}, {"href": "https://akirabox.com/AbC123/folder"}]
+        self.assertEqual(resolver._extract_file_host_links(links, ""), ["https://akirabox.com/AbC123/file"])
+
+    def test_ordena_os_hosts_por_preferencia_mantendo_a_ordem_da_pagina(self):
+        links = [
+            "https://www.mediafire.com/file/a/x.rar",
+            "https://1fichier.com/?abc123",
+            "https://vikingfile.com/f/fTILdldW80",
+            "https://akirabox.com/AbC123/file",
+            "https://ranoz.gg/file/zzz",
+        ]
+        self.assertEqual(
+            resolver._order_by_host_preference(links),
+            [links[3], links[2], links[1], links[0], links[4]],
+        )
+
+
+class ResolveDownloadGamePS3LinksTest(unittest.IsolatedAsyncioTestCase):
+    LINKS = [
+        "https://www.mediafire.com/file/a/x.rar",
+        "https://vikingfile.com/f/fTILdldW80",
+        "https://akirabox.com/AbC123/file",
+    ]
+
+    def setUp(self):
+        self.direct = mock.AsyncMock(return_value=list(self.LINKS))
+        self.kitsune = mock.AsyncMock()
+        for target, value in (
+            ("_resolve_downloadgameps3_links_direct", self.direct),
+            ("_resolve_downloadgameps3_links_kitsune", self.kitsune),
+        ):
+            patch = mock.patch.object(resolver, target, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def use_kitsune(self, enabled):
+        for obj, name in ((resolver.config, "USE_KITSUNE"), (resolver, "_KITSUNE_AVAILABLE")):
+            patch = mock.patch.object(obj, name, enabled)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    async def test_devolve_todos_os_hosts_com_o_preferido_primeiro(self):
+        self.use_kitsune(False)
+        links = await resolver.resolve_downloadgameps3_links("https://downloadgameps3.net/archives/1")
+        self.assertEqual(links, [self.LINKS[2], self.LINKS[1], self.LINKS[0]])
+
+    async def test_versao_singular_devolve_o_preferido(self):
+        self.use_kitsune(False)
+        link = await resolver.resolve_downloadgameps3_link("https://downloadgameps3.net/archives/1")
+        self.assertEqual(link, self.LINKS[2])
+
+    async def test_usa_o_kitsune_quando_disponivel(self):
+        self.use_kitsune(True)
+        self.kitsune.return_value = list(self.LINKS)
+        await resolver.resolve_downloadgameps3_links("https://downloadgameps3.net/archives/1")
+        self.kitsune.assert_awaited_once()
+        self.direct.assert_not_called()
+
+    async def test_cai_no_http_direto_quando_o_kitsune_falha(self):
+        self.use_kitsune(True)
+        self.kitsune.side_effect = RuntimeError("zen fechado")
+        links = await resolver.resolve_downloadgameps3_links("https://downloadgameps3.net/archives/1")
+        self.assertEqual(len(links), 3)
+        self.direct.assert_awaited_once()
+
+    async def test_erro_menciona_os_dois_caminhos_quando_ambos_falham(self):
+        self.use_kitsune(True)
+        self.kitsune.side_effect = RuntimeError("zen fechado")
+        self.direct.side_effect = RuntimeError("sem links")
+        with self.assertRaises(RuntimeError) as ctx:
+            await resolver.resolve_downloadgameps3_links("https://downloadgameps3.net/archives/1")
+        self.assertIn("zen fechado", str(ctx.exception))
+        self.assertIn("sem links", str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
