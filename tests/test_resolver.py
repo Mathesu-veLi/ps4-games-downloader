@@ -6,10 +6,13 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import resolver  # noqa: E402
+import turnstile_solver  # noqa: E402
 from turnstile_solver import BrowserResolution, TurnstileSolverError  # noqa: E402
 
 PAGE_URL = "https://akirabox.to/AbC123/file"
 LINK = "https://akirabox.to/download/xyz789?token=t"
+VIKING_PAGE = "https://vikingfile.com/f/fTILdldW80"
+VIKING_DIRECT = "https://vikingfile.com/d/TkCsBcsowT/B_16275_v1.00.rar"
 
 
 class FindDirectLinkTest(unittest.TestCase):
@@ -111,6 +114,63 @@ class ResolveAkiraboxFolderTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(resolver, "_get_page", mock.AsyncMock(return_value=(html, {}))):
             links = await resolver.resolve_akirabox_folder("https://akirabox.to/AbC123/folder")
         self.assertEqual(links, ["https://akirabox.to/aaa/file", "https://akirabox.to/bbb/file"])
+
+
+class ResolveVikingfileTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.solver = mock.Mock()
+        self.solver.resolve_link = mock.AsyncMock()
+        patch = mock.patch.object(resolver, "turnstile_solver", self.solver)
+        patch.start()
+        self.addCleanup(patch.stop)
+        sleep = mock.patch.object(resolver.asyncio, "sleep", mock.AsyncMock())
+        sleep.start()
+        self.addCleanup(sleep.stop)
+
+    async def test_pagina_passa_pelo_navegador_com_o_padrao_do_vikingfile(self):
+        self.solver.resolve_link.return_value = BrowserResolution(url=VIKING_DIRECT, cookies={"sid": "v"})
+        result = await resolver.resolve_download_url(VIKING_PAGE)
+        self.assertEqual(result.url, VIKING_DIRECT)
+        self.assertEqual(result.cookies, {"sid": "v"})
+        self.solver.resolve_link.assert_awaited_once_with(
+            VIKING_PAGE, link_pattern=turnstile_solver._VIKINGFILE_LINK_PATTERN
+        )
+
+    async def test_link_direto_nao_e_resolvido_de_novo(self):
+        result = await resolver.resolve_download_url(VIKING_DIRECT)
+        self.assertEqual(result.url, VIKING_DIRECT)
+        self.solver.resolve_link.assert_not_called()
+
+    async def test_dominio_alternativo_tambem_e_resolvido(self):
+        self.solver.resolve_link.return_value = BrowserResolution(url=VIKING_DIRECT)
+        await resolver.resolve_download_url("https://vik1ngf1le.online/f/abc123XYZ")
+        self.solver.resolve_link.assert_awaited_once()
+
+    async def test_falha_do_turnstile_vira_erro_de_verificacao_sem_repetir(self):
+        self.solver.resolve_link.side_effect = TurnstileSolverError("link did not appear")
+        with self.assertRaises(resolver.ResolverHumanCheckError):
+            await resolver.resolve_download_url(VIKING_PAGE)
+        self.assertEqual(self.solver.resolve_link.await_count, 1)
+
+    async def test_repete_em_erro_inesperado_do_navegador(self):
+        self.solver.resolve_link.side_effect = [RuntimeError("travou"), BrowserResolution(url=VIKING_DIRECT)]
+        result = await resolver.resolve_download_url(VIKING_PAGE)
+        self.assertEqual(result.url, VIKING_DIRECT)
+        self.assertEqual(self.solver.resolve_link.await_count, 2)
+
+    async def test_desiste_depois_das_tentativas(self):
+        self.solver.resolve_link.side_effect = RuntimeError("travou")
+        with self.assertRaises(RuntimeError):
+            await resolver.resolve_download_url(VIKING_PAGE)
+        self.assertEqual(self.solver.resolve_link.await_count, 4)
+
+
+class VikingfileUrlTest(unittest.TestCase):
+    def test_reconhece_link_direto_do_arquivo(self):
+        self.assertTrue(resolver._is_vikingfile_direct_file_url(VIKING_DIRECT))
+
+    def test_pagina_intermediaria_nao_e_link_direto(self):
+        self.assertFalse(resolver._is_vikingfile_direct_file_url(VIKING_PAGE))
 
 
 if __name__ == "__main__":

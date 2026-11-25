@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import httpx
 from bs4 import BeautifulSoup
@@ -14,7 +14,7 @@ import config
 import fichier_downloader
 from downloader import mask_url
 from fastforward import resolve_shortlink
-from turnstile_solver import TurnstileSolverError, turnstile_solver
+from turnstile_solver import _VIKINGFILE_LINK_PATTERN, TurnstileSolverError, turnstile_solver
 
 # Kitsune is only imported when it is actually going to be used, so the bot works
 # even without the Kitsune package/browser installed.
@@ -951,6 +951,51 @@ async def _resolve_downloadgameps3_link_direct(url: str, max_retries: int) -> st
     raise RuntimeError(f"Could not find download link on page: {url}")
 
 
+def _is_vikingfile_url(url: str) -> bool:
+    host = urlparse(url).netloc.lower()
+    return "vikingfile" in host or "vik1ngf1le" in host
+
+
+def _is_vikingfile_direct_file_url(url: str) -> bool:
+    """True when the URL already points at the file (``/d/<token>/<filename>``).
+
+    Only the intermediate ``/f/<token>`` page needs the Turnstile. Opening a direct
+    file URL in the browser starts a "Save as" download instead of rendering a page.
+    """
+    return re.match(r"^/d/[^/]+/.+", unquote(urlparse(url).path)) is not None
+
+
+async def _resolve_vikingfile_link(url: str, max_retries: int = 3) -> ResolvedDownload:
+    """Resolves a VikingFile page (``/f/<token>``) into the direct file link.
+
+    Like Akirabox, VikingFile hides the real URL behind a Cloudflare Turnstile, so the
+    real browser (turnstile_solver) passes it and reads the link from the DOM together
+    with the session cookies. Kitsune is not used here: opening the page in the user's
+    browser makes the site start the download there, bypassing aria2c.
+    """
+    logger.info(f"Resolving VikingFile link via browser: {url}")
+    last_error: Optional[Exception] = None
+    for attempt in range(max_retries + 1):
+        try:
+            resolution = await turnstile_solver.resolve_link(url, link_pattern=_VIKINGFILE_LINK_PATTERN)
+        except TurnstileSolverError as exc:
+            raise ResolverHumanCheckError(
+                f"Could not pass the VikingFile verification (Cloudflare Turnstile): {exc}"
+            ) from exc
+        except Exception as exc:
+            last_error = exc
+            logger.warning(f"Failed to resolve VikingFile link (attempt {attempt + 1}): {exc}")
+            if attempt < max_retries:
+                await asyncio.sleep(2.0)
+            continue
+        logger.info(
+            f"VikingFile direct link resolved: {mask_url(resolution.url)} "
+            f"({len(resolution.cookies)} cookie(s) extracted)"
+        )
+        return ResolvedDownload(url=resolution.url, cookies=resolution.cookies)
+    raise last_error or RuntimeError(f"Could not resolve VikingFile download link: {url}")
+
+
 async def resolve_download_urls(
     url: str,
     target_dir: Optional[Path] = None,
@@ -997,6 +1042,11 @@ async def resolve_download_urls(
     if "downloadgameps3" in url_lower:
         direct = await resolve_downloadgameps3_link(url)
         return [ResolvedDownload(url=direct)]
+
+    if _is_vikingfile_url(url):
+        if _is_vikingfile_direct_file_url(url):
+            return [ResolvedDownload(url=url)]
+        return [await _resolve_vikingfile_link(url)]
 
     return [ResolvedDownload(url=url)]
 
