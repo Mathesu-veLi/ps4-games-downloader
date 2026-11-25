@@ -1,4 +1,5 @@
 import asyncio
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -97,6 +98,43 @@ class WaitForLinkTest(unittest.TestCase):
     def test_ignora_widget_pequeno_demais(self):
         page = FakePage(iframe_box={"x": 0, "y": 0, "width": 0, "height": 0})
         self.assertFalse(run(_PatchrightSolver()._click_widget(page)))
+
+
+class LinkPatternTest(unittest.TestCase):
+    AKIRABOX_DOWNLOAD = "https://akirabox.com/download/e1.AbC-_123/%5BX%5D.rar"
+    AKIRABOX_PAGE = "https://akirabox.to/qLQ36WxrEz19/file"
+    VIKINGFILE_DIRECT = "https://vikingfile.com/d/TkCsBcsowT/B_16275_v1.00.rar"
+    VIKINGFILE_PAGE = "https://vikingfile.com/f/fTILdldW80"
+
+    def test_akirabox_casa_com_o_link_de_download(self):
+        pattern = turnstile_solver._AKIRABOX_LINK_PATTERN
+        self.assertTrue(re.search(pattern, self.AKIRABOX_DOWNLOAD))
+        self.assertTrue(re.search(pattern, self.AKIRABOX_DOWNLOAD.replace(".com", ".to")))
+
+    def test_akirabox_ignora_a_pagina_do_arquivo(self):
+        self.assertFalse(re.search(turnstile_solver._AKIRABOX_LINK_PATTERN, self.AKIRABOX_PAGE))
+
+    def test_vikingfile_casa_com_o_link_direto_e_ignora_a_pagina(self):
+        pattern = turnstile_solver._VIKINGFILE_LINK_PATTERN
+        self.assertTrue(re.search(pattern, self.VIKINGFILE_DIRECT))
+        self.assertFalse(re.search(pattern, self.VIKINGFILE_PAGE))
+
+    def test_solver_usa_o_padrao_do_akirabox_por_padrao(self):
+        self.assertEqual(_PatchrightSolver().link_pattern, turnstile_solver._AKIRABOX_LINK_PATTERN)
+
+    def test_find_link_envia_o_padrao_ao_navegador(self):
+        scripts = []
+
+        class Recorder:
+            async def evaluate(self, script):
+                scripts.append(script)
+                return "https://akirabox.com/download/x"
+
+        solver = _PatchrightSolver(link_pattern="padrao-do-solver")
+        self.assertEqual(run(solver._find_link(Recorder())), "https://akirabox.com/download/x")
+        self.assertEqual(run(solver._find_link(Recorder(), "padrao-explicito")), "https://akirabox.com/download/x")
+        self.assertIn('"padrao-do-solver"', scripts[0])
+        self.assertIn('"padrao-explicito"', scripts[1])
 
 
 class LaunchTest(unittest.TestCase):

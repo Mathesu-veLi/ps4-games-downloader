@@ -15,6 +15,7 @@ inside a virtual display (Xvfb): nothing appears on the screen.
 """
 
 import asyncio
+import json
 import logging
 import os
 import random
@@ -37,17 +38,20 @@ _CLICK_INTERVAL = 6.0      # interval between clicks on the box
 _POLL_INTERVAL = 1.0       # interval between DOM reads
 
 # First enabled /download/ link on the page (the button stays disabled until Turnstile passes).
-_FIND_LINK_JS = """
-() => {
-    for (const a of document.querySelectorAll('a[href]')) {
-        if (!/akirabox\\.(?:com|to)\\/download\\//.test(a.href)) continue;
+_FIND_LINK_JS_TEMPLATE = """
+() => {{
+    const re = new RegExp({pattern});
+    for (const a of document.querySelectorAll('a[href]')) {{
+        if (!re.test(a.href)) continue;
         if (a.getAttribute('aria-disabled') === 'true' || a.hasAttribute('disabled')
             || a.classList.contains('disabled')) continue;
         return a.href;
-    }
+    }}
     return null;
-}
+}}
 """
+_AKIRABOX_LINK_PATTERN = r"akirabox\.(?:com|to)/download/"
+_VIKINGFILE_LINK_PATTERN = r"/(?:vikingfile\.com|vik1ngf1le\.online)\/(?!f\/)[^\"'<>]*?(?:download|[A-Za-z0-9_-]{8,})/"
 
 # The widget has already returned a token (the hidden Turnstile field was filled).
 _TOKEN_READY_JS = """
@@ -120,6 +124,7 @@ class _PatchrightSolver:
         useragent: Optional[str] = None,
         timeout: int = 60,
         max_attempts: int = 6,
+        link_pattern: Optional[str] = None,
     ):
         self.headless = headless
         self.virtual_display = virtual_display
@@ -128,15 +133,19 @@ class _PatchrightSolver:
         self.useragent = useragent
         self.timeout = timeout
         self.max_attempts = max_attempts
+        self.link_pattern = link_pattern or _AKIRABOX_LINK_PATTERN
         # A persistent profile can only be opened by one Chrome at a time.
         self._lock = asyncio.Lock()
 
-    async def resolve_link(self, siteurl: str) -> BrowserResolution:
+    async def resolve_link(
+        self, siteurl: str, link_pattern: Optional[str] = None
+    ) -> BrowserResolution:
         """Opens the real page, waits for Turnstile to pass, and returns the /download/ link + cookies.
 
         Raises:
             TurnstileSolverError: patchright/Chrome missing, or the link did not appear in time.
         """
+        pattern = link_pattern or self.link_pattern
         try:
             from patchright.async_api import async_playwright
         except ImportError as exc:
@@ -163,7 +172,7 @@ class _PatchrightSolver:
                         logger.info(f"Opening the real page in Chrome: {siteurl}")
                         await page.goto(siteurl, wait_until="domcontentloaded", timeout=self.timeout * 1000)
 
-                        link = await self._wait_for_link(page)
+                        link = await self._wait_for_link(page, pattern)
                         if not link:
                             iframe = await self._has_iframe(page)
                             debug = await self._save_debug(page)
@@ -233,14 +242,15 @@ class _PatchrightSolver:
             f"(or patchright install chromium). Last error: {last_error}"
         ) from last_error
 
-    async def _wait_for_link(self, page) -> Optional[str]:
+    async def _wait_for_link(self, page, pattern: Optional[str] = None) -> Optional[str]:
         """Reads the DOM until the /download/ link enables; clicks the box if the widget does not resolve itself."""
+        pattern = pattern or self.link_pattern
         now = time.monotonic()
         deadline = now + self.timeout
         next_click = now + _AUTO_SOLVE_GRACE
         clicks = 0
         while time.monotonic() < deadline:
-            link = await self._find_link(page)
+            link = await self._find_link(page, pattern)
             if link:
                 return link
             now = time.monotonic()
@@ -250,11 +260,13 @@ class _PatchrightSolver:
                     logger.info(f"Clicked the Turnstile box ({clicks}/{self.max_attempts})")
                 next_click = now + _CLICK_INTERVAL
             await asyncio.sleep(_POLL_INTERVAL)
-        return await self._find_link(page)
+        return await self._find_link(page, pattern)
 
-    async def _find_link(self, page) -> Optional[str]:
+    async def _find_link(self, page, pattern: Optional[str] = None) -> Optional[str]:
+        pattern = pattern or self.link_pattern
         try:
-            return await page.evaluate(_FIND_LINK_JS) or None
+            js = _FIND_LINK_JS_TEMPLATE.format(pattern=json.dumps(pattern))
+            return await page.evaluate(js) or None
         except Exception:  # navigation in progress: try again next cycle
             return None
 
