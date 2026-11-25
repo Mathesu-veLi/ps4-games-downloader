@@ -8,6 +8,7 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import downloader  # noqa: E402
@@ -151,6 +152,19 @@ class DownloaderTests(unittest.TestCase):
             self.assertEqual(ctx.exception.http_status, 403)
             self.assertFalse((self.dir / "f.pkg").exists())
 
+    def test_403_em_link_novo_e_expirado_nao_e_morto(self):
+        with FakeHost(lambda h: 403) as host:
+            with self.assertRaises(downloader.LinkExpiredError) as ctx:
+                self.run_download(host)
+            self.assertNotIsInstance(ctx.exception, downloader.LinkDeadError)
+
+    def test_404_em_link_novo_levanta_link_morto(self):
+        with FakeHost(lambda h: 404) as host:
+            with self.assertRaises(downloader.LinkDeadError) as ctx:
+                self.run_download(host)
+            self.assertEqual(ctx.exception.http_status, 404)
+            self.assertIn("no longer exists", str(ctx.exception))
+
     def test_429_espera_e_repete_o_mesmo_link(self):
         downloader._TRANSIENT_BACKOFF = 0.2
         calls = {"n": 0}
@@ -219,6 +233,37 @@ class UtilitariosTests(unittest.TestCase):
         with self.assertRaises(downloader.DownloadError):
             downloader._enforce_expected_size(path, 200)
         self.assertFalse(path.exists())
+
+
+class LinkDeadPreResolutionTests(unittest.TestCase):
+    """The gateway pre-resolution runs before aria2c, so no download tool is needed."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def download_with_probe(self, status):
+        probe = downloader.ProbeResult(status=status, final_url="https://download.akirabox.com/uploads/x.rar")
+        with mock.patch.object(downloader, "_probe_with_curl", mock.AsyncMock(return_value=probe)):
+            return asyncio.run(downloader.download_file("https://akirabox.com/download/tok/x.rar", output_dir=self.dir))
+
+    def test_404_do_cdn_em_link_novo_e_arquivo_morto(self):
+        for status in (404, 410):
+            with self.subTest(status=status):
+                with self.assertRaises(downloader.LinkDeadError) as ctx:
+                    self.download_with_probe(status)
+                self.assertEqual(ctx.exception.http_status, status)
+
+    def test_link_morto_continua_sendo_um_link_expirado_para_quem_trata_o_erro_base(self):
+        with self.assertRaises(downloader.LinkExpiredError):
+            self.download_with_probe(404)
+
+    def test_403_e_401_sao_expirados_mas_nao_mortos(self):
+        for status in (401, 403):
+            with self.subTest(status=status):
+                with self.assertRaises(downloader.LinkExpiredError) as ctx:
+                    self.download_with_probe(status)
+                self.assertNotIsInstance(ctx.exception, downloader.LinkDeadError)
 
 
 if __name__ == "__main__":

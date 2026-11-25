@@ -151,6 +151,35 @@ class LinkExpiredError(DownloadError):
     """The server refused the link also for curl: it expired and needs to be re-resolved."""
 
 
+class LinkDeadError(LinkExpiredError):
+    """A freshly generated link answers 404/410: the file is gone, a new link will not help.
+
+    Raised only before any byte is downloaded (the first contact with the server).
+    A 404 in the middle of a download is still ``LinkExpiredError``: the token expired
+    and a new link resumes from where it stopped.
+    """
+
+
+# Statuses that mean the file itself no longer exists, not that the token expired.
+_GONE_STATUSES = (404, 410)
+
+
+def _refused_link_error(probe_status: int) -> LinkExpiredError:
+    """The error for a link that curl also could not open on first contact."""
+    if probe_status in _GONE_STATUSES:
+        return LinkDeadError(
+            f"File no longer exists on the server (HTTP {probe_status} on a freshly generated link); "
+            f"generating a new link will not help",
+            tool="curl",
+            http_status=probe_status,
+        )
+    return LinkExpiredError(
+        f"Link refused also by curl (HTTP {probe_status}); a new link needs to be generated",
+        tool="curl",
+        http_status=probe_status,
+    )
+
+
 @dataclass(frozen=True)
 class ProbeResult:
     """Server response to a test request made with curl."""
@@ -455,12 +484,7 @@ async def download_file(
             f"final URL: {mask_url(pre.final_url)}"
         )
         if pre.link_dead:
-            raise LinkExpiredError(
-                f"Link refused also by curl (HTTP {pre.status}); "
-                f"a new link needs to be generated",
-                tool="curl",
-                http_status=pre.status,
-            )
+            raise _refused_link_error(pre.status)
         if pre.ok and pre.final_url != url:
             current_url = pre.final_url
             expected_size = pre.total_size
@@ -633,12 +657,7 @@ async def download_file(
             )
             expected_size = probe.total_size
             if probe.link_dead:
-                raise LinkExpiredError(
-                    f"Link refused also by curl (HTTP {probe.status}); "
-                    f"a new link needs to be generated",
-                    tool="curl",
-                    http_status=probe.status,
-                )
+                raise _refused_link_error(probe.status)
             if probe.ok and probe.final_url != current_url:
                 logger.info("curl reached the file; retrying aria2c on the final redirect URL.")
                 current_url = probe.final_url
