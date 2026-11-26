@@ -3,6 +3,10 @@
 Combines what the Telegram bot and the CLI each did their own way: choosing the engine
 (1fichier-dl or aria2c/curl), resolving the direct link in the browser, and requesting a new link
 only when the server rejects the current one also for curl (LinkExpiredError).
+
+An item can have several sources (the same file on other hosts, or a page that lists
+them). When a source fails, e.g. the file was removed from the host (LinkDeadError),
+the next one is tried instead of giving up.
 """
 import asyncio
 import logging
@@ -45,6 +49,11 @@ def is_permanent_error(message: str) -> bool:
 
 def wants_fichier_engine(url: str) -> bool:
     return "1fichier" in url.lower()
+
+
+def is_aggregator_page(url: str) -> bool:
+    """Pages that only list links to the hosts (they are not files themselves)."""
+    return "downloadgameps3" in url.lower()
 
 
 def _cancelled(cancel_event: Optional[asyncio.Event]) -> bool:
@@ -92,23 +101,27 @@ async def _download_with_engine(
     raise ItemDownloadError(last_error)
 
 
-async def download_item(
+async def _expand_aggregator(page_url: str) -> list[str]:
+    """Host links listed by an aggregator page, best host first."""
+    try:
+        return await resolver.resolve_downloadgameps3_links(page_url)
+    except resolver.ResolverHumanCheckError as error:
+        raise ItemDownloadError(f"human verification required: {error}") from error
+    except Exception as error:
+        raise ItemDownloadError(f"resolution failed: {error}") from error
+
+
+async def _download_from_source(
     raw_url: str,
     output_dir: Path,
     *,
     item_name: str,
-    password: Optional[str] = None,
-    progress_callback: Optional[Callable] = None,
-    cancel_event: Optional[asyncio.Event] = None,
-    notify: Optional[Callable[[str], None]] = None,
+    password: Optional[str],
+    progress_callback: Optional[Callable],
+    cancel_event: Optional[asyncio.Event],
+    say: Callable[[str], None],
 ) -> Path:
-    """Downloads an item and returns the file path; raises ItemDownloadError if it fails.
-
-    ``progress_callback(percent, speed, eta, downloaded, total, tool_name)`` may be
-    synchronous or asynchronous. ``notify`` receives short messages for the user (CLI).
-    """
-    say = notify or (lambda message: None)
-
+    """Downloads from one host link, re-resolving it when the token expires."""
     if wants_fichier_engine(raw_url):
         say(f"📥 Downloading {item_name} with the 1fichier-dl engine...")
         return await _download_with_engine(raw_url, output_dir, item_name, password, progress_callback, cancel_event)
@@ -150,6 +163,10 @@ async def download_item(
             if _cancelled(cancel_event):
                 raise ItemDownloadError("canceled by the user")
             raise
+        except downloader.LinkDeadError as error:
+            # The file is gone from the host: a new link would hit the same 404.
+            logger.warning(f"{item_name} is gone from this source: {error}")
+            raise ItemDownloadError(str(error)) from error
         except downloader.LinkExpiredError as error:
             last_error = str(error)
             logger.warning(f"Link {link_idx + 1} of {item_name} rejected: {error}")
@@ -168,3 +185,64 @@ async def download_item(
             raise ItemDownloadError(str(error)) from error
 
     raise ItemDownloadError(f"{last_error} (after {MAX_LINK_ATTEMPTS} links)")
+
+
+async def download_item(
+    raw_url: str,
+    output_dir: Path,
+    *,
+    item_name: str,
+    password: Optional[str] = None,
+    progress_callback: Optional[Callable] = None,
+    cancel_event: Optional[asyncio.Event] = None,
+    notify: Optional[Callable[[str], None]] = None,
+    fallback_urls: Optional[list[str]] = None,
+) -> Path:
+    """Downloads an item and returns the file path; raises ItemDownloadError if it fails.
+
+    ``raw_url`` is tried first, then each of ``fallback_urls`` (the same file on other
+    hosts) when the previous source fails. Aggregator pages (DownloadGamePS3) are
+    expanded into the hosts they list, best host first. Cancelling stops everything.
+
+    ``progress_callback(percent, speed, eta, downloaded, total, tool_name)`` may be
+    synchronous or asynchronous. ``notify`` receives short messages for the user (CLI).
+    """
+    say = notify or (lambda message: None)
+
+    pending = [raw_url, *(fallback_urls or [])]
+    tried: set[str] = set()
+    errors: list[str] = []
+    while pending:
+        source = pending.pop(0)
+        if source in tried:
+            continue
+        tried.add(source)
+        if _cancelled(cancel_event):
+            raise ItemDownloadError("canceled by the user")
+        if errors:
+            say(f"🔁 {item_name} failed on the previous source; trying another one...")
+            logger.info(f"Trying next source for {item_name}: {mask_url(source)}")
+        try:
+            if is_aggregator_page(source):
+                pending[0:0] = await _expand_aggregator(source)
+                continue
+            return await _download_from_source(
+                source,
+                output_dir,
+                item_name=item_name,
+                password=password,
+                progress_callback=progress_callback,
+                cancel_event=cancel_event,
+                say=say,
+            )
+        except ItemDownloadError as error:
+            if _cancelled(cancel_event):
+                raise
+            errors.append(str(error))
+            logger.warning(f"Source failed for {item_name}: {error}")
+
+    if not errors:
+        raise ItemDownloadError(f"no download source available for {item_name}")
+    if len(errors) == 1:
+        raise ItemDownloadError(errors[0])
+    raise ItemDownloadError(f"{errors[-1]} (all {len(errors)} sources failed)")
