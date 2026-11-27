@@ -165,6 +165,7 @@ async def run_cli(query: str):
                     item_name=name,
                     password=parsed.archive_password,
                     notify=print,
+                    fallback_urls=parsed.mirrors_for(raw_url),
                 )
                 size_mb = downloaded_file.stat().st_size / (2**20) if downloaded_file.exists() else 0
                 glog.log(f"Download completed: {downloaded_file} ({size_mb:.1f} MB)", section="download")
