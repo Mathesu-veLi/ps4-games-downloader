@@ -66,5 +66,53 @@ class FormatCandidateTests(unittest.TestCase):
         self.assertIn("Just a loose paragraph.", text)
 
 
+class AlternativeLinksTests(unittest.TestCase):
+    LINE = (
+        "  Update 1.08 (6.72+): [Akirabox] https://akirabox.com/aaa/file"
+        " | [VikingFile] https://vikingfile.com/f/vvv | [1fichier] https://1fichier.com/?fff"
+        " | [MediaFire (folder)] https://www.mediafire.com/folder/mmm\n"
+        "  DLC: [Akirabox] https://akirabox.com/ddd/file | [1fichier] https://1fichier.com/?ggg\n"
+    )
+
+    def test_devolve_os_outros_hosts_do_mesmo_item_na_ordem_da_linha(self):
+        self.assertEqual(
+            candidates.alternative_links(self.LINE, "https://akirabox.com/aaa/file"),
+            ["https://vikingfile.com/f/vvv", "https://1fichier.com/?fff"],
+        )
+
+    def test_nao_mistura_links_de_outro_item(self):
+        self.assertEqual(
+            candidates.alternative_links(self.LINE, "https://akirabox.com/ddd/file"),
+            ["https://1fichier.com/?ggg"],
+        )
+
+    def test_funciona_com_o_host_do_meio_da_linha(self):
+        self.assertEqual(
+            candidates.alternative_links(self.LINE, "https://1fichier.com/?fff"),
+            ["https://akirabox.com/aaa/file", "https://vikingfile.com/f/vvv"],
+        )
+
+    def test_pastas_nao_entram_como_alternativa(self):
+        links = candidates.alternative_links(self.LINE, "https://akirabox.com/aaa/file")
+        self.assertFalse(any("mediafire" in link for link in links))
+
+    def test_ignora_o_parametro_de_afiliado_da_url_escolhida(self):
+        self.assertEqual(
+            candidates.alternative_links(self.LINE, "https://akirabox.com/ddd/file?af=123"),
+            ["https://1fichier.com/?ggg"],
+        )
+
+    def test_url_desconhecida_ou_sem_alternativas_devolve_lista_vazia(self):
+        self.assertEqual(candidates.alternative_links(self.LINE, "https://akirabox.com/zzz/file"), [])
+        self.assertEqual(candidates.alternative_links("Base: [Akirabox] https://akirabox.com/b/file", "https://akirabox.com/b/file"), [])
+
+    def test_funciona_no_texto_formatado_de_um_post_real(self):
+        text = fmt(1)
+        self.assertEqual(
+            candidates.alternative_links(text, "https://akirabox.com/5pVzN8NVm7wv/file"),
+            ["https://1fichier.com/?4darzu649icz1ooxht9r"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

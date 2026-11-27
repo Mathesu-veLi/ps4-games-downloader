@@ -122,6 +122,26 @@ def _format_links(urls: List[str]) -> str:
     return " | ".join(text for _, text in sorted(_format_link(u) for u in unique))
 
 
+_FORMATTED_LINK_RE = re.compile(r"\[([^\]]+)\]\s+(https?://[^\s|]+)")
+
+
+def alternative_links(formatted: str, url: str) -> List[str]:
+    """Other hosts listed for the same item as ``url``, best host first.
+
+    Reads the formatted item lines (``Label: [Akirabox] url | [1fichier] url``) and
+    returns the other links of the line that contains ``url``: the same file on another
+    host, to use when the chosen one is dead. Folders are left out, as they hold
+    several files and are not a replacement for a single one.
+    """
+    url = _AFFILIATE_RE.sub("", url)
+    for line in formatted.splitlines():
+        if url not in line:
+            continue
+        found = _FORMATTED_LINK_RE.findall(line)
+        return [link for label, link in found if link != url and "(folder)" not in label]
+    return []
+
+
 def _parse_blocks(text: str) -> Tuple[Dict[str, str], List[dict], int]:
     """Splits the compacted text into game info and per-version blocks (CUSA/region)."""
     meta: Dict[str, str] = {}
