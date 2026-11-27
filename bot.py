@@ -597,6 +597,7 @@ async def _process_game_request(update: Update, context: ContextTypes.DEFAULT_TY
                     password=parsed.archive_password,
                     progress_callback=on_progress,
                     cancel_event=cancel_event,
+                    fallback_urls=parsed.mirrors_for(raw_url),
                 )
             except item_downloader.ItemDownloadError as e:
                 download_error = str(e)
