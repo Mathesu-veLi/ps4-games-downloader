@@ -4,12 +4,12 @@ import re
 import time
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence
 
 from pydantic import BaseModel, Field
 
 import config
-from candidates import compact_html_for_llm, format_candidate
+from candidates import alternative_links, compact_html_for_llm, format_candidate
 from logger_utils import log_event, log_llm_exchange
 
 logger = logging.getLogger(__name__)
@@ -30,6 +30,14 @@ class SelectedGameRelease(BaseModel):
     reason_for_update_choice: Optional[str] = Field(description="Concise explanation of why this specific update was chosen for the console hardware")
     update_url: Optional[str] = Field(description="Download link of the selected ideal update (Akirabox preferred)")
     dlc_urls: List[str] = Field(default_factory=list, description="List of DLC download links (Akirabox preferred)")
+    mirrors: Dict[str, List[str]] = Field(
+        default_factory=dict,
+        description="Filled by the parser, not by the LLM: for each chosen link, the same file on other hosts",
+    )
+
+    def mirrors_for(self, url: str) -> List[str]:
+        """The same file on other hosts, best first; empty when the post lists none."""
+        return self.mirrors.get(url, [])
 
 
 PROMPT_TEMPLATE = """You are an expert in curation and data extraction from PS4 game download pages (in dlpsgame.com format).
@@ -261,6 +269,19 @@ def get_provider(model_override: Optional[str] = None) -> BaseLLMProvider:
         return OpenAICompatibleProvider(api_key=api_key, model=model, base_url=base_url)
 
 
+def _collect_mirrors(release: SelectedGameRelease, candidates_content: str) -> Dict[str, List[str]]:
+    """For each link the LLM chose, the other hosts the post lists for the same item."""
+    chosen = [release.game_base_url, release.update_url, *release.dlc_urls]
+    mirrors: Dict[str, List[str]] = {}
+    for url in chosen:
+        if not url:
+            continue
+        alternatives = alternative_links(candidates_content, url)
+        if alternatives:
+            mirrors[url] = alternatives
+    return mirrors
+
+
 def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGameRelease:
     """
     Compares multiple candidate posts found for the game search,
@@ -349,7 +370,10 @@ def parse_game_candidates(candidate_pages: List[dict], query: str) -> SelectedGa
 
             clean_json_str = _clean_json_response(raw_response)
             data = json.loads(clean_json_str)
-            return SelectedGameRelease(**data)
+            release = SelectedGameRelease(**data)
+            # The LLM picks one link per item; the alternatives come straight from the post.
+            release.mirrors = _collect_mirrors(release, candidates_content)
+            return release
 
         except Exception as e:
             last_error = e

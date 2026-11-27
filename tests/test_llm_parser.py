@@ -1,5 +1,6 @@
 """The analysis log should have the formatted candidates, but not the full prompt."""
 import html
+import json
 import re
 import sys
 import tempfile
@@ -56,6 +57,45 @@ class LlmLogTests(unittest.TestCase):
         self.assertIn(f"Prompt sent: {len(provider.prompt)} characters", log)
         self.assertIn('"cusa": "CUSA02299"', log)  # the raw response is still recorded
         self.assertIn("=== CANDIDATE 2: Marvel’s Spider-Man ===", provider.prompt)
+
+
+def fixture_pages():
+    raw = FIXTURE.read_text(encoding="utf-8")
+    return [
+        {"title": "Game PS4", "url": url,
+         "content_html": "".join(f"<p>{html.escape(row)}</p>" for row in body.splitlines())}
+        for _, url, body in re.findall(r"##### (\d+) (\S+)\n(.*?)(?=\n##### |\Z)", raw, re.S)
+    ]
+
+
+class MirrorsTests(unittest.TestCase):
+    UPDATE = "https://akirabox.com/5pVzN8NVm7wv/file"
+    UPDATE_MIRROR = "https://1fichier.com/?4darzu649icz1ooxht9r"
+
+    def parse(self, **fields):
+        class Provider(FakeProvider):
+            def generate_json(self, prompt):
+                data = json.loads(RESPONSE)
+                data.update(fields)
+                return json.dumps(data)
+
+        original = llm_parser.get_provider
+        llm_parser.get_provider = lambda model=None: Provider()
+        self.addCleanup(setattr, llm_parser, "get_provider", original)
+        return llm_parser.parse_game_candidates(fixture_pages(), "Spider-man")
+
+    def test_guarda_os_mirrors_do_link_escolhido(self):
+        release = self.parse(update_url=self.UPDATE)
+        self.assertEqual(release.mirrors, {self.UPDATE: [self.UPDATE_MIRROR]})
+        self.assertEqual(release.mirrors_for(self.UPDATE), [self.UPDATE_MIRROR])
+
+    def test_link_sem_alternativas_ou_desconhecido_nao_tem_mirrors(self):
+        release = self.parse(update_url="https://akirabox.com/naoexiste/file")
+        self.assertEqual(release.mirrors, {})
+        self.assertEqual(release.mirrors_for("https://akirabox.com/naoexiste/file"), [])
+
+    def test_resposta_sem_links_nao_tem_mirrors(self):
+        self.assertEqual(self.parse().mirrors, {})
 
 
 class SelectionRulesTests(unittest.TestCase):
