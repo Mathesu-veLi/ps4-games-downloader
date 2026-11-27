@@ -60,7 +60,8 @@ Analyze all update options available in the winning post:
 - IF there are stability mods, 30 FPS frame pacing fix or specific fixes for Base/Slim console (e.g. '30fps frame pacing fix', 'This is mainly for base PS4 users', 'stutter fix'): GIVE PREFERENCE TO THIS OPTION. In Bloodborne, for example, "Update 1.09 + Free Cam + 30fps frame pacing fix" is the absolute ideal for PS4 Slim, fixing the historical frame pacing problem without overheating the console.
 - AVOID aggressive 1080p60fps or 720p60fps patches for PS4 Slim in heavy games, because the Slim GPU does not sustain 60fps, causes severe stuttering (harmful to souls/action games) and overheats the console (these patches were designed for PS4 Pro or emulators).
 - If the only modified updates are unstable 60fps for Slim and there is no frame pacing/stability patch, select the latest official default Update (e.g. Update 1.09 official).
-- Explain in the field "reason_for_update_choice" the reason for choosing this update considering the {ps4_model} console.
+- ALWAYS choose the update compatible with the console firmware ({ps4_firmware}). For FW 9.00, pick "Update X (6.72+)" — NOT "Fix 5.05" (which only works on older firmware). If multiple firmware-compatible updates exist, choose the highest-numbered one.
+- Explain in the field "reason_for_update_choice" the reason for choosing this update considering the {ps4_model} console and firmware {ps4_firmware}.
 
 5. DLCs: Include all DLC links available for the chosen version (prioritizing Akirabox).
 6. Password (Password): Search the page for text indicating a password (e.g. "Password: DLPSGAME.COM", "Password: ..."). If not found, leave it as an empty string.
@@ -111,6 +112,8 @@ def build_selection_rules(language: str, regions: Sequence) -> str:
         f"   If there is still a tie between equivalent editions, ALWAYS follow the region preference order ({order}): "
         "never choose a less preferred region when there is an equivalent version of a more preferred region "
         f"with the same or better language support ({language}).\n"
+        "3.5. When language and region are equivalent, ALWAYS choose the version with the HIGHEST version number "
+        f"(e.g. v1.08 beats v1.02 beats v1.01). Never pick an older version just because it appears first on the page.\n"
     )
 
 
