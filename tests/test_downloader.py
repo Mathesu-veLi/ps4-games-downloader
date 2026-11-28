@@ -323,6 +323,58 @@ class FilesystemTypeTests(unittest.TestCase):
         self.assertEqual(results, [True, True, False, False])
 
 
+class EscritaEmNtfsTests(unittest.TestCase):
+    """aria2c options chosen for the destination filesystem."""
+
+    def pick(self, setting, ntfs):
+        with mock.patch.object(downloader, "ARIA2C_FILE_ALLOCATION", setting), \
+                mock.patch.object(downloader, "_is_ntfs_like", return_value=ntfs):
+            return downloader._pick_file_allocation(Path("/x")), downloader._pick_piece_selector(Path("/x"))
+
+    def test_auto_em_ntfs_nao_pre_aloca_e_baixa_em_ordem(self):
+        self.assertEqual(self.pick("auto", True), ("none", "inorder"))
+
+    def test_auto_fora_do_ntfs_mantem_falloc(self):
+        self.assertEqual(self.pick("auto", False), ("falloc", "default"))
+
+    def test_valor_explicito_vale_em_qualquer_sistema(self):
+        self.assertEqual(self.pick("prealloc", True)[0], "prealloc")
+        self.assertEqual(self.pick("none", False)[0], "none")
+
+    def test_valor_invalido_cai_em_auto(self):
+        self.assertEqual(self.pick("xyz", True)[0], "none")
+        self.assertEqual(self.pick("xyz", False)[0], "falloc")
+
+    def test_comando_leva_as_opcoes(self):
+        cmd = downloader._build_aria2c_cmd(
+            "http://h/f.pkg", Path("/d"), "f.pkg", 8, 8, "http://h/",
+            file_allocation="none", piece_selector="inorder",
+        )
+        self.assertIn("--file-allocation=none", cmd)
+        self.assertIn("--stream-piece-selector=inorder", cmd)
+        self.assertNotIn("--file-allocation=falloc", cmd)
+
+    def test_comando_padrao_continua_com_falloc(self):
+        cmd = downloader._build_aria2c_cmd("http://h/f.pkg", Path("/d"), "f.pkg", 8, 8, "http://h/")
+        self.assertIn("--file-allocation=falloc", cmd)
+        self.assertIn("--stream-piece-selector=default", cmd)
+
+
+@unittest.skipUnless(shutil.which("aria2c"), "requer aria2c")
+class DownloadComOpcoesDeNtfsTests(unittest.TestCase):
+    """The real aria2c accepts the NTFS options and still downloads with several connections."""
+
+    def test_baixa_com_varias_conexoes_em_modo_ntfs(self):
+        out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out, True)
+        with FakeHost() as host, \
+                mock.patch.object(downloader, "_is_ntfs_like", return_value=True), \
+                mock.patch.object(downloader, "ARIA2C_FILE_ALLOCATION", "auto"):
+            path = asyncio.run(downloader.download_file(host.url, output_dir=out, retry_delay=0.1))
+            self.assertEqual(path.read_bytes(), DATA)
+            self.assertGreaterEqual(len(host.ranged("/download/")), 2)
+
+
 class UtilitariosTests(unittest.TestCase):
     def test_mask_url_esconde_token_e_query_e_mantem_o_nome_do_arquivo(self):
         token = "e1.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"

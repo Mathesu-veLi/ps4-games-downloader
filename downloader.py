@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import unquote, urlparse, urlsplit
 
-from config import ARIA2C_MAX_CONNECTIONS, ARIA2C_SPLIT, DOWNLOAD_DIR
+from config import ARIA2C_FILE_ALLOCATION, ARIA2C_MAX_CONNECTIONS, ARIA2C_SPLIT, DOWNLOAD_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +46,7 @@ _KNOWN_SUFFIXES = {".pkg", ".rar", ".zip", ".7z"}
 # Filesystem types of NTFS volumes as the kernel reports them in /proc/mounts
 # ("fuseblk" is what ntfs-3g shows; the in-kernel driver is "ntfs3").
 _NTFS_FS_TYPES = frozenset({"ntfs", "ntfs3", "fuseblk"})
+_FILE_ALLOCATIONS = frozenset({"none", "prealloc", "falloc", "trunc"})
 
 
 class DownloadError(RuntimeError):
@@ -385,6 +386,33 @@ def _is_ntfs_like(path: Path) -> bool:
     return _filesystem_type(path) in _NTFS_FS_TYPES
 
 
+
+def _pick_file_allocation(target_dir: Path) -> str:
+    """Value for aria2c --file-allocation, from ARIA2C_FILE_ALLOCATION or the destination filesystem.
+
+    "auto" avoids pre-allocation on NTFS: with ntfs3, fallocate(2) on files of tens of
+    GB fails with EINVAL and leaves the inode unreadable. Elsewhere "falloc" keeps the
+    file contiguous, which matters on a mechanical HD.
+    """
+    setting = ARIA2C_FILE_ALLOCATION
+    if setting in _FILE_ALLOCATIONS:
+        return setting
+    if setting != "auto":
+        logger.warning(f"Invalid ARIA2C_FILE_ALLOCATION={setting!r}; using 'auto'")
+    return "none" if _is_ntfs_like(target_dir) else "falloc"
+
+
+def _pick_piece_selector(target_dir: Path) -> str:
+    """Value for aria2c --stream-piece-selector.
+
+    On NTFS, writing far past the end of the initialized data forces the driver to
+    extend it (zero-filling the gap), and ntfs3 fails at that with large files.
+    "inorder" makes the connections download neighbouring pieces, so every write
+    lands near the end of what is already written.
+    """
+    return "inorder" if _is_ntfs_like(target_dir) else "default"
+
+
 async def _terminate_process(process: asyncio.subprocess.Process, grace: float = 5.0) -> None:
     """Stops a child process: SIGTERM first, SIGKILL only if it does not exit in `grace` seconds.
 
@@ -425,6 +453,8 @@ def _build_aria2c_cmd(
     split: int,
     referer: str,
     cookies: Optional[dict] = None,
+    file_allocation: str = "falloc",
+    piece_selector: str = "default",
 ) -> list[str]:
     """Builds the aria2c command line (multiple connections and resume)."""
     cmd = [
@@ -437,10 +467,11 @@ def _build_aria2c_cmd(
         "--summary-interval=2",
         "--console-log-level=notice",
         "--enable-color=false",
-        # Pre-allocates contiguous disk space before downloading (falloc).
-        # On nearly full mechanical HD, --file-allocation=none writes in pieces
-        # and fragments the file, making the download very slow.
-        "--file-allocation=falloc",
+        # "falloc" pre-allocates contiguous disk space: on a nearly full mechanical HD,
+        # "none" writes in pieces and fragments the file. NTFS is the exception
+        # (see _pick_file_allocation / _pick_piece_selector).
+        f"--file-allocation={file_allocation}",
+        f"--stream-piece-selector={piece_selector}",
         "--disk-cache=256M",  # groups disk writes (aria2c default is 16M); faster on HD
         "--allow-overwrite=true",
         "--auto-file-renaming=false",
@@ -556,6 +587,13 @@ async def download_file(
             current_url = pre.final_url
             expected_size = pre.total_size
 
+    file_allocation = _pick_file_allocation(target_dir)
+    piece_selector = _pick_piece_selector(target_dir)
+    logger.info(
+        f"aria2c writing to {target_dir}: file-allocation={file_allocation}, "
+        f"stream-piece-selector={piece_selector}"
+    )
+
     max_attempts = max_retries + 1
     attempt = 0
     while attempt < max_attempts:
@@ -571,6 +609,8 @@ async def download_file(
         cmd = _build_aria2c_cmd(
             current_url, target_dir, output_name, max_conn, max_split, referer,
             cookies if same_host else None,
+            file_allocation=file_allocation,
+            piece_selector=piece_selector,
         )
         logger.info(f"Starting aria2c download (attempt {attempt}) in directory: {target_dir}")
         logger.info(f"aria2c command: {_loggable_cmd(cmd)}")
