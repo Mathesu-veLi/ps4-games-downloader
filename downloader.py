@@ -546,61 +546,65 @@ async def download_file(
             env=_aria2_env(),
         )
 
-        last_update_time = 0
-        http_status: Optional[int] = None
-        error_lines: deque[str] = deque(maxlen=6)
+        try:
+            last_update_time = 0
+            http_status: Optional[int] = None
+            error_lines: deque[str] = deque(maxlen=6)
 
-        while True:
-            # Checks whether cancellation was requested
-            if cancel_event is not None and cancel_event.is_set():
-                logger.warning(f"Cancellation detected for download of {mask_url(url)}")
-                await _terminate_process(process)
-                raise asyncio.CancelledError("Download canceled by the user")
+            while True:
+                # Checks whether cancellation was requested
+                if cancel_event is not None and cancel_event.is_set():
+                    logger.warning(f"Cancellation detected for download of {mask_url(url)}")
+                    await _terminate_process(process)
+                    raise asyncio.CancelledError("Download canceled by the user")
 
-            try:
-                line = await asyncio.wait_for(process.stdout.readline(), timeout=1.0)
-            except asyncio.TimeoutError:
-                continue
+                try:
+                    line = await asyncio.wait_for(process.stdout.readline(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    continue
 
-            if not line:
-                break
+                if not line:
+                    break
 
-            line_str = line.decode("utf-8", errors="replace").strip()
-            if not line_str:
-                continue
+                line_str = line.decode("utf-8", errors="replace").strip()
+                if not line_str:
+                    continue
 
-            # Only diagnostics; the final path is output_path defined with -o.
-            if "[NOTICE] Download complete:" in line_str:
-                logger.info(f"aria2c: {line_str}")
+                # Only diagnostics; the final path is output_path defined with -o.
+                if "[NOTICE] Download complete:" in line_str:
+                    logger.info(f"aria2c: {line_str}")
 
-            # Keeps the real reason of an eventual failure (HTTP status and error lines).
-            status_match = STATUS_REGEX.search(line_str)
-            if status_match:
-                http_status = int(status_match.group(1))
-            if "[ERROR]" in line_str or "errorCode=" in line_str:
-                error_lines.append(line_str)
+                # Keeps the real reason of an eventual failure (HTTP status and error lines).
+                status_match = STATUS_REGEX.search(line_str)
+                if status_match:
+                    http_status = int(status_match.group(1))
+                if "[ERROR]" in line_str or "errorCode=" in line_str:
+                    error_lines.append(line_str)
 
-            # Progress parsing
-            match = PROGRESS_REGEX.search(line_str)
-            if match:
-                downloaded = match.group(1)
-                total = match.group(2)
-                percent = int(match.group(3))
-                speed = match.group(4)
-                eta = match.group(5) or "--"
+                # Progress parsing
+                match = PROGRESS_REGEX.search(line_str)
+                if match:
+                    downloaded = match.group(1)
+                    total = match.group(2)
+                    percent = int(match.group(3))
+                    speed = match.group(4)
+                    eta = match.group(5) or "--"
 
-                current_time = time.monotonic()
-                # Throttle to not bombard Telegram (every 3 seconds or at 100%)
-                if progress_callback and (current_time - last_update_time >= 3.0 or percent == 100):
-                    last_update_time = current_time
-                    try:
-                        cb_res = progress_callback(percent, speed, eta, downloaded, total, tool_name)
-                        if asyncio.iscoroutine(cb_res):
-                            await cb_res
-                    except Exception as e:
-                        logger.warning(f"Error in progress callback: {e}")
+                    current_time = time.monotonic()
+                    # Throttle to not bombard Telegram (every 3 seconds or at 100%)
+                    if progress_callback and (current_time - last_update_time >= 3.0 or percent == 100):
+                        last_update_time = current_time
+                        try:
+                            cb_res = progress_callback(percent, speed, eta, downloaded, total, tool_name)
+                            if asyncio.iscoroutine(cb_res):
+                                await cb_res
+                        except Exception as e:
+                            logger.warning(f"Error in progress callback: {e}")
 
-        await process.wait()
+            await process.wait()
+        finally:
+            # Cancelled (or failed) while reading: never leave the child process orphaned.
+            await _terminate_process(process)
 
         if process.returncode == 0 and output_path.exists() and _is_valid_downloaded_file(output_path):
             _enforce_expected_size(output_path, expected_size)
@@ -766,49 +770,53 @@ async def _download_with_curl(
         stderr=asyncio.subprocess.STDOUT
     )
 
-    # curl does not print readable progress: it is measured by the file size on disk.
-    last_report = time.monotonic()
-    last_size = output_path.stat().st_size if output_path.exists() else 0
+    try:
+        # curl does not print readable progress: it is measured by the file size on disk.
+        last_report = time.monotonic()
+        last_size = output_path.stat().st_size if output_path.exists() else 0
 
-    while True:
-        now = time.monotonic()
-        if progress_callback and now - last_report >= _CURL_PROGRESS_INTERVAL and output_path.exists():
-            size = output_path.stat().st_size
-            speed_bps = max(size - last_size, 0) / (now - last_report)
-            total = expected_size or 0
-            percent = min(int(size * 100 / total), 100) if total else 0
-            eta = format_eta((total - size) / speed_bps) if total and speed_bps > 0 else "--"
-            last_report, last_size = now, size
+        while True:
+            now = time.monotonic()
+            if progress_callback and now - last_report >= _CURL_PROGRESS_INTERVAL and output_path.exists():
+                size = output_path.stat().st_size
+                speed_bps = max(size - last_size, 0) / (now - last_report)
+                total = expected_size or 0
+                percent = min(int(size * 100 / total), 100) if total else 0
+                eta = format_eta((total - size) / speed_bps) if total and speed_bps > 0 else "--"
+                last_report, last_size = now, size
+                try:
+                    cb_res = progress_callback(
+                        percent, format_size(speed_bps), eta,
+                        format_size(size), format_size(total) if total else "--", "curl",
+                    )
+                    if asyncio.iscoroutine(cb_res):
+                        await cb_res
+                except Exception as e:
+                    logger.warning(f"Error in progress callback: {e}")
+
+            if cancel_event is not None and cancel_event.is_set():
+                logger.warning(f"Cancellation detected for curl download of {mask_url(url)}")
+                await _terminate_process(process)
+                raise asyncio.CancelledError("Download canceled by the user")
+
             try:
-                cb_res = progress_callback(
-                    percent, format_size(speed_bps), eta,
-                    format_size(size), format_size(total) if total else "--", "curl",
-                )
-                if asyncio.iscoroutine(cb_res):
-                    await cb_res
-            except Exception as e:
-                logger.warning(f"Error in progress callback: {e}")
+                line = await asyncio.wait_for(process.stdout.readline(), timeout=1.0)
+            except asyncio.TimeoutError:
+                continue
 
-        if cancel_event is not None and cancel_event.is_set():
-            logger.warning(f"Cancellation detected for curl download of {mask_url(url)}")
-            await _terminate_process(process)
-            raise asyncio.CancelledError("Download canceled by the user")
+            if not line:
+                break
 
-        try:
-            line = await asyncio.wait_for(process.stdout.readline(), timeout=1.0)
-        except asyncio.TimeoutError:
-            continue
+            line_str = line.decode("utf-8", errors="replace").strip()
+            if not line_str:
+                continue
 
-        if not line:
-            break
+            logger.debug(f"curl: {line_str}")
 
-        line_str = line.decode("utf-8", errors="replace").strip()
-        if not line_str:
-            continue
-
-        logger.debug(f"curl: {line_str}")
-
-    await process.wait()
+        await process.wait()
+    finally:
+        # Cancelled (or failed) while reading: never leave the child process orphaned.
+        await _terminate_process(process)
 
     if process.returncode != 0:
         raise RuntimeError(f"curl finished with error code {process.returncode}")

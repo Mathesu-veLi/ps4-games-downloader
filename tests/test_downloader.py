@@ -1,5 +1,6 @@
 """Downloader tests against a local HTTP server (requires aria2c and curl)."""
 import asyncio
+import os
 import shutil
 import signal
 import sys
@@ -242,6 +243,46 @@ class TerminateProcessTests(unittest.TestCase):
             return process.returncode
 
         self.assertEqual(asyncio.run(run()), 0)
+
+
+class CancelamentoDaTaskTests(unittest.TestCase):
+    """Cancelling the asyncio task (not only cancel_event) must not leave the child process orphaned."""
+
+    def run_cancelled(self, tool: str, **kwargs) -> int:
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        bin_dir, pidfile = tmp / "bin", tmp / "pid"
+        bin_dir.mkdir()
+        fake = bin_dir / tool
+        fake.write_text(f'#!/bin/sh\necho $$ > "{pidfile}"\nexec sleep 60\n')
+        fake.chmod(0o755)
+
+        async def run() -> int:
+            task = asyncio.create_task(
+                downloader.download_file("http://127.0.0.1:9/f.pkg", output_dir=tmp / "dl", **kwargs)
+            )
+            for _ in range(100):
+                if pidfile.exists() and pidfile.read_text().strip():
+                    break
+                await asyncio.sleep(0.05)
+            pid = int(pidfile.read_text())
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            return pid
+
+        with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}:{os.environ['PATH']}"}):
+            return asyncio.run(run())
+
+    def test_aria2c_nao_fica_orfao(self):
+        pid = self.run_cancelled("aria2c")
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_curl_nao_fica_orfao(self):
+        pid = self.run_cancelled("curl", use_curl=True)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
 
 
 class UtilitariosTests(unittest.TestCase):
