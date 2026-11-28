@@ -149,6 +149,15 @@ VERIFY_PKG_HASH = False
 ARIA2C_MAX_CONNECTIONS = 8
 ARIA2C_SPLIT = 8
 
+# How aria2c allocates the file before downloading (--file-allocation):
+#   "auto"     -> "none" + in-order pieces on NTFS, "falloc" on any other filesystem
+#   "falloc"   -> pre-allocates with fallocate(2) (fast, contiguous; fails on ntfs3)
+#   "none"     -> no pre-allocation
+#   "prealloc" -> writes zeros up front (slow on a 40 GB file, but safe on NTFS)
+#   "trunc"    -> truncates to the final size
+# Machine-specific, so it comes from .env (default: "auto").
+ARIA2C_FILE_ALLOCATION = os.getenv("ARIA2C_FILE_ALLOCATION", "auto").strip().lower()
+
 FICHIER_DL_CLI_DIR = _env_path("FICHIER_DL_CLI_DIR", Path.home() / "Projects" / "1fichier-dl-cli")
 
 # ===========================================================================

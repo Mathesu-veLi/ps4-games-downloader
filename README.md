@@ -118,6 +118,7 @@ Configuration is divided into two places:
 | `DOWNLOAD_DIR` | download folder (default: project's `downloads/`) |
 | `DIRECT_PACKAGE_INSTALLER_PATH` | `DirectPackageInstaller.Desktop` executable (**required** when `PS4_RPI_ENABLED=false`) |
 | `FICHIER_DL_CLI_DIR` | 1fichier-dl-cli clone (optional; default `~/Projects/1fichier-dl-cli`) |
+| `ARIA2C_FILE_ALLOCATION` | aria2c file allocation: `auto` (default), `falloc`, `none`, `prealloc` or `trunc`. `auto` skips pre-allocation on NTFS |
 | `PS4_RPI_ENABLED` | Use Remote PKG Installer on PS4 instead of DirectPackageInstaller (default: `true`) |
 | `PS4_RPI_PORT` | Remote PKG Installer port on the PS4 (default: `12801`) |
 | `RPI_HTTP_PORT` | Local HTTP server port on the PC serving `.pkg` files (default: `8081`) |
