@@ -1,6 +1,7 @@
 """Downloader tests against a local HTTP server (requires aria2c and curl)."""
 import asyncio
 import shutil
+import signal
 import sys
 import tempfile
 import threading
@@ -199,6 +200,48 @@ class DownloaderTests(unittest.TestCase):
                 asyncio.run(downloader.download_file(host.url, output_dir=self.dir, max_retries=1, retry_delay=0.1))
             self.assertEqual(ctx.exception.http_status, 503)
             self.assertIn("HTTP 503", str(ctx.exception))
+
+
+class TerminateProcessTests(unittest.TestCase):
+    """_terminate_process: SIGTERM first (aria2c saves the .aria2 file), SIGKILL as a last resort."""
+
+    @staticmethod
+    async def _spawn(ignore_sigterm: bool):
+        code = (
+            "import signal, time\n"
+            + ("signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" if ignore_sigterm else "")
+            + "print('pronto', flush=True)\ntime.sleep(60)"
+        )
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "-c", code, stdout=asyncio.subprocess.PIPE
+        )
+        await process.stdout.readline()  # waits for the handler to be installed
+        return process
+
+    def test_encerra_com_sigterm(self):
+        async def run():
+            process = await self._spawn(ignore_sigterm=False)
+            await downloader._terminate_process(process, grace=5.0)
+            return process.returncode
+
+        self.assertEqual(asyncio.run(run()), -signal.SIGTERM)
+
+    def test_usa_sigkill_quando_ignora_sigterm(self):
+        async def run():
+            process = await self._spawn(ignore_sigterm=True)
+            await downloader._terminate_process(process, grace=0.3)
+            return process.returncode
+
+        self.assertEqual(asyncio.run(run()), -signal.SIGKILL)
+
+    def test_processo_ja_encerrado_nao_faz_nada(self):
+        async def run():
+            process = await asyncio.create_subprocess_exec(sys.executable, "-c", "pass")
+            await process.wait()
+            await downloader._terminate_process(process)
+            return process.returncode
+
+        self.assertEqual(asyncio.run(run()), 0)
 
 
 class UtilitariosTests(unittest.TestCase):

@@ -350,6 +350,38 @@ def _aria2_control_file(output_path: Path) -> Path:
     return output_path.with_name(output_path.name + ".aria2")
 
 
+async def _terminate_process(process: asyncio.subprocess.Process, grace: float = 5.0) -> None:
+    """Stops a child process: SIGTERM first, SIGKILL only if it does not exit in `grace` seconds.
+
+    aria2c handles SIGTERM by saving its .aria2 control file, so a stopped download
+    can resume from where it left off; a plain SIGKILL leaves the file inconsistent.
+    Does nothing if the process has already exited.
+    """
+    if process.returncode is not None:
+        return
+    try:
+        process.terminate()
+    except ProcessLookupError:
+        return
+    try:
+        await asyncio.wait_for(process.wait(), timeout=grace)
+        return
+    except asyncio.TimeoutError:
+        pass
+    except asyncio.CancelledError:
+        # Cancelled again while waiting: kill without waiting, so it is not left orphaned.
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+        raise
+    try:
+        process.kill()
+    except ProcessLookupError:
+        return
+    await process.wait()
+
+
 def _build_aria2c_cmd(
     url: str,
     target_dir: Path,
@@ -522,21 +554,7 @@ async def download_file(
             # Checks whether cancellation was requested
             if cancel_event is not None and cancel_event.is_set():
                 logger.warning(f"Cancellation detected for download of {mask_url(url)}")
-                try:
-                    process.kill()
-                except Exception:
-                    pass
-                try:
-                    await asyncio.wait_for(process.wait(), timeout=5.0)
-                except asyncio.TimeoutError:
-                    try:
-                        process.kill()
-                    except Exception:
-                        pass
-                    try:
-                        await process.wait()
-                    except Exception:
-                        pass
+                await _terminate_process(process)
                 raise asyncio.CancelledError("Download canceled by the user")
 
             try:
@@ -773,21 +791,7 @@ async def _download_with_curl(
 
         if cancel_event is not None and cancel_event.is_set():
             logger.warning(f"Cancellation detected for curl download of {mask_url(url)}")
-            try:
-                process.kill()
-            except Exception:
-                pass
-            try:
-                await asyncio.wait_for(process.wait(), timeout=5.0)
-            except asyncio.TimeoutError:
-                try:
-                    process.kill()
-                except Exception:
-                    pass
-                try:
-                    await process.wait()
-                except Exception:
-                    pass
+            await _terminate_process(process)
             raise asyncio.CancelledError("Download canceled by the user")
 
         try:
