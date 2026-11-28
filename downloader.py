@@ -43,6 +43,10 @@ USER_AGENT = (
 
 _KNOWN_SUFFIXES = {".pkg", ".rar", ".zip", ".7z"}
 
+# Filesystem types of NTFS volumes as the kernel reports them in /proc/mounts
+# ("fuseblk" is what ntfs-3g shows; the in-kernel driver is "ntfs3").
+_NTFS_FS_TYPES = frozenset({"ntfs", "ntfs3", "fuseblk"})
+
 
 class DownloadError(RuntimeError):
     """Download failure with the cause already identified (tool, code, and HTTP status)."""
@@ -348,6 +352,37 @@ def _aria2_control_file(output_path: Path) -> Path:
     already appears almost at final size, so its size says nothing.
     """
     return output_path.with_name(output_path.name + ".aria2")
+
+
+
+def _filesystem_type(path: Path, mounts_file: str = "/proc/self/mounts") -> Optional[str]:
+    """Filesystem type of the mount that contains `path` (e.g. "ext4", "ntfs3").
+
+    Picks the longest mount point that is a prefix of the resolved path.
+    Returns None when it cannot be determined (no /proc/mounts, non-Linux...).
+    """
+    try:
+        resolved = os.path.realpath(path)
+        lines = Path(mounts_file).read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+
+    best_mount, best_type = "", None
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 3:
+            continue
+        # /proc/mounts escapes spaces in the mount point as \040
+        mount_point = fields[1].replace("\\040", " ")
+        inside = resolved == mount_point or resolved.startswith(mount_point.rstrip("/") + "/")
+        if inside and len(mount_point) >= len(best_mount):
+            best_mount, best_type = mount_point, fields[2]
+    return best_type
+
+
+def _is_ntfs_like(path: Path) -> bool:
+    """True when `path` lives on an NTFS volume (in-kernel ntfs3 or FUSE ntfs-3g)."""
+    return _filesystem_type(path) in _NTFS_FS_TYPES
 
 
 async def _terminate_process(process: asyncio.subprocess.Process, grace: float = 5.0) -> None:

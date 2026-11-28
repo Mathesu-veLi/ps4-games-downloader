@@ -285,6 +285,44 @@ class CancelamentoDaTaskTests(unittest.TestCase):
             os.kill(pid, 0)
 
 
+class FilesystemTypeTests(unittest.TestCase):
+    MOUNTS = (
+        "/dev/nvme0n1p2 / ext4 rw,relatime 0 0\n"
+        "/dev/sda1 /mnt/HDD ntfs3 rw,relatime 0 0\n"
+        "/dev/sdb1 /mnt/HDD/Jogos\\040PS4 fuseblk rw 0 0\n"
+        "/dev/sdc1 /mnt/HDD2 ext4 rw 0 0\n"
+    )
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.mounts = str(Path(tmp.name) / "mounts")
+        Path(self.mounts).write_text(self.MOUNTS)
+
+    def fs(self, path):
+        with mock.patch("os.path.realpath", side_effect=lambda p: str(p)):
+            return downloader._filesystem_type(Path(path), self.mounts)
+
+    def test_escolhe_o_ponto_de_montagem_mais_especifico(self):
+        self.assertEqual(self.fs("/home/veli/x.pkg"), "ext4")
+        self.assertEqual(self.fs("/mnt/HDD/Downloads/PS4/jogo.pkg"), "ntfs3")
+        self.assertEqual(self.fs("/mnt/HDD"), "ntfs3")
+
+    def test_prefixo_de_nome_nao_confunde_pontos_de_montagem(self):
+        self.assertEqual(self.fs("/mnt/HDD2/a.pkg"), "ext4")
+
+    def test_ponto_de_montagem_com_espaco(self):
+        self.assertEqual(self.fs("/mnt/HDD/Jogos PS4/a.pkg"), "fuseblk")
+
+    def test_sem_arquivo_de_mounts_devolve_none(self):
+        self.assertIsNone(downloader._filesystem_type(Path("/tmp"), "/nao/existe/mounts"))
+
+    def test_ntfs_like(self):
+        with mock.patch.object(downloader, "_filesystem_type", side_effect=["ntfs3", "fuseblk", "ext4", None]):
+            results = [downloader._is_ntfs_like(Path("/x")) for _ in range(4)]
+        self.assertEqual(results, [True, True, False, False])
+
+
 class UtilitariosTests(unittest.TestCase):
     def test_mask_url_esconde_token_e_query_e_mantem_o_nome_do_arquivo(self):
         token = "e1.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
