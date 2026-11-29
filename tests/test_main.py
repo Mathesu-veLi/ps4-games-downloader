@@ -28,6 +28,7 @@ class ValidateEnvironmentTest(EnvPatchMixin, unittest.TestCase):
         self.dpi.write_text("x")
         self.patch_config(
             DIRECT_PACKAGE_INSTALLER_PATH=self.dpi,
+            PS4_RPI_ENABLED=False,  # these tests cover the DirectPackageInstaller path
             PS4_IP="10.0.0.5",
             TELEGRAM_BOT_TOKEN="123:abc",
         )
@@ -51,6 +52,10 @@ class ValidateEnvironmentTest(EnvPatchMixin, unittest.TestCase):
             problems = main._validate_environment()
             self.assertEqual(len(problems), 1)
             self.assertIn("DIRECT_PACKAGE_INSTALLER_PATH in .env", problems[0])
+
+    def test_rpi_habilitado_nao_exige_o_instalador(self):
+        self.patch_config(PS4_RPI_ENABLED=True, DIRECT_PACKAGE_INSTALLER_PATH=None)
+        self.assertEqual(main._validate_environment(), [])
 
     def test_ps4_ip_obrigatorio(self):
         self.patch_config(PS4_IP="")
