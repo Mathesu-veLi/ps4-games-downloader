@@ -419,6 +419,22 @@ class FallocateFalhaTests(unittest.TestCase):
         self.assertFalse(downloader._is_fallocate_failure([]))
 
 
+class SafeFilenameTests(unittest.TestCase):
+    def test_troca_caracteres_que_o_windows_recusa(self):
+        self.assertEqual(downloader._safe_filename("God of War: Ragnarok?.pkg"), "God of War_ Ragnarok_.pkg")
+        self.assertEqual(downloader._safe_filename('a*b<c>d|e"f.pkg'), "a_b_c_d_e_f.pkg")
+
+    def test_mantem_colchetes_validos_no_ntfs(self):
+        self.assertEqual(
+            downloader._safe_filename("GOW_PS4-CUSA07408-[DLPSGAME.COM].pkg"),
+            "GOW_PS4-CUSA07408-[DLPSGAME.COM].pkg",
+        )
+
+    def test_nao_aceita_caminhos(self):
+        self.assertEqual(downloader._safe_filename("../../etc/passwd"), "passwd")
+        self.assertIsNone(downloader._safe_filename(None))
+
+
 class UtilitariosTests(unittest.TestCase):
     def test_mask_url_esconde_token_e_query_e_mantem_o_nome_do_arquivo(self):
         token = "e1.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"

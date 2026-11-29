@@ -66,12 +66,18 @@ class DownloadError(RuntimeError):
         self.http_status = http_status
 
 
+# Characters that are control codes, path separators, or that Windows refuses in file
+# names (the download disk is also read from Windows). Square brackets are valid on
+# NTFS and stay as they are.
+_UNSAFE_FILENAME_CHARS = re.compile(r'[\x00-\x1f/\\:*?"<>|]')
+
+
 def _safe_filename(name: Optional[str]) -> Optional[str]:
-    """Normalizes a filename from URL/header, without allowing paths."""
+    """Normalizes a filename from URL/header, without allowing paths or Windows-invalid characters."""
     if not name:
         return None
     name = Path(unquote(name)).name.strip()
-    name = re.sub(r"[\x00-\x1f/\\]", "_", name)
+    name = _UNSAFE_FILENAME_CHARS.sub("_", name)
     if len(name) > 180:
         stem, dot, ext = name.rpartition(".")
         name = (stem[:170] + dot + ext[:10]) if dot else name[:180]
