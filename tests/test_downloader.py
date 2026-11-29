@@ -375,6 +375,50 @@ class DownloadComOpcoesDeNtfsTests(unittest.TestCase):
             self.assertGreaterEqual(len(host.ranged("/download/")), 2)
 
 
+@unittest.skipUnless(shutil.which("aria2c"), "requer aria2c")
+class FallocateFalhaTests(unittest.TestCase):
+    """If aria2c cannot pre-allocate, the next attempt must not pre-allocate."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.bin, self.calls = self.tmp / "bin", self.tmp / "calls"
+        self.bin.mkdir()
+        real = shutil.which("aria2c")
+        fake = self.bin / "aria2c"
+        # First call: fails exactly like aria2c does on ntfs3. Later calls: the real aria2c.
+        fake.write_text(
+            "#!/bin/sh\n"
+            f'echo "$@" >> "{self.calls}"\n'
+            f'if [ "$(wc -l < "{self.calls}")" -eq 1 ]; then\n'
+            '  echo "11/29 13:46:51 [ERROR] CUID#9 - Exception caught while allocating file space."\n'
+            '  echo "Exception: [AbstractDiskWriter.cc:557] errNum=22 errorCode=17 fallocate failed. cause: Invalid argument"\n'
+            "  exit 17\n"
+            "fi\n"
+            f'exec {real} "$@"\n'
+        )
+        fake.chmod(0o755)
+
+    def test_repete_sem_pre_alocacao(self):
+        out = self.tmp / "dl"
+        with FakeHost() as host, \
+                mock.patch.object(downloader, "ARIA2C_FILE_ALLOCATION", "falloc"), \
+                mock.patch.dict(os.environ, {"PATH": f"{self.bin}:{os.environ['PATH']}"}):
+            path = asyncio.run(downloader.download_file(host.url, output_dir=out, retry_delay=0.1))
+        self.assertEqual(path.read_bytes(), DATA)
+        first, second = self.calls.read_text().splitlines()[:2]
+        self.assertIn("--file-allocation=falloc", first)
+        self.assertIn("--file-allocation=none", second)
+        self.assertIn("--stream-piece-selector=inorder", second)
+
+    def test_reconhece_a_mensagem_do_aria2c(self):
+        self.assertTrue(downloader._is_fallocate_failure(
+            ["Exception: [AbstractDiskWriter.cc:557] errNum=22 errorCode=17 fallocate failed. cause: Invalid argument"]
+        ))
+        self.assertFalse(downloader._is_fallocate_failure(["errorCode=22 status=403"]))
+        self.assertFalse(downloader._is_fallocate_failure([]))
+
+
 class UtilitariosTests(unittest.TestCase):
     def test_mask_url_esconde_token_e_query_e_mantem_o_nome_do_arquivo(self):
         token = "e1.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"

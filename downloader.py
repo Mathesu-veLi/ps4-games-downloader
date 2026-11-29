@@ -401,6 +401,10 @@ def _pick_file_allocation(target_dir: Path) -> str:
         logger.warning(f"Invalid ARIA2C_FILE_ALLOCATION={setting!r}; using 'auto'")
     return "none" if _is_ntfs_like(target_dir) else "falloc"
 
+def _is_fallocate_failure(error_lines) -> bool:
+    """True when aria2c reported that it could not pre-allocate the file (fallocate failed)."""
+    return any("fallocate failed" in line.lower() for line in error_lines)
+
 
 def _pick_piece_selector(target_dir: Path) -> str:
     """Value for aria2c --stream-piece-selector.
@@ -720,6 +724,20 @@ async def download_file(
         )
         for error_line in error_lines:
             logger.warning(f"aria2c: {_mask_urls_in_text(error_line)}")
+
+        # The filesystem refused to pre-allocate (e.g. fallocate on ntfs3 -> EINVAL).
+        # Nothing was downloaded yet, so drop the half-created file and try again without
+        # pre-allocation; repeating the same command would fail the same way.
+        if file_allocation != "none" and _is_fallocate_failure(error_lines):
+            logger.warning("fallocate failed; retrying without pre-allocation (--file-allocation=none)")
+            file_allocation, piece_selector = "none", "inorder"
+            for leftover in (output_path, _aria2_control_file(output_path)):
+                try:
+                    leftover.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            max_attempts += 1  # changing the allocation does not spend an attempt
+            continue
 
         # There is resumable progress: the problem is not the first contact with the server.
         # If the server started refusing (token expired mid-download), a new
