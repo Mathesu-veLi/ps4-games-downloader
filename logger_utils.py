@@ -268,13 +268,6 @@ class GameLogger:
         formatted = json.dumps(data, indent=2, ensure_ascii=False, default=str)
         self.log(f"{title}:\n{formatted}", section=section)
 
-    def log_command(self, command: Any, cwd: Optional[Path] = None) -> None:
-        """Records a system command that will be executed."""
-        if isinstance(command, (list, tuple)):
-            command = " ".join(str(part) for part in command)
-        location = f" (cwd: {cwd})" if cwd else ""
-        self.log(f"{command}{location}", section="command")
-
     def log_llm_exchange(
         self,
         provider: str,
