@@ -269,7 +269,7 @@ In chronological order, it records: environment context (console, firmware, LLM,
 python3 -m unittest discover -s tests
 ```
 
-The suite (184 tests) uses doubles for network, browser, Kitsune, Telegram and 1fichier-dl. Tests that depend on `aria2c` and `curl` are skipped when they are not installed.
+The suite uses doubles for network, browser, Kitsune, Telegram and 1fichier-dl. Tests that depend on `aria2c` and `curl` are skipped when they are not installed.
 
 Lint uses [ruff](https://docs.astral.sh/ruff/) (configured in `pyproject.toml`):
 
