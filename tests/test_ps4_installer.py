@@ -57,6 +57,7 @@ class SendPkgTest(unittest.TestCase):
         self.dpi = self.dir / "DirectPackageInstaller.Desktop"
         self.dpi.write_text("#!/bin/sh\n")
         for name, value in (
+            ("PS4_RPI_ENABLED", False),  # these tests cover the DirectPackageInstaller path
             ("DIRECT_PACKAGE_INSTALLER_PATH", self.dpi),
             ("PC_IP", "10.0.0.2"),
             ("PS4_IP", "10.0.0.5"),
