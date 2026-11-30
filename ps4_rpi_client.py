@@ -28,7 +28,6 @@ logger = logging.getLogger(__name__)
 ENDPOINT_INSTALL = "/api/install"
 ENDPOINT_PROGRESS = "/api/get_task_progress"
 ENDPOINT_EXIT = "/api/exit"
-ENDPOINT_TASK_ACTION = "/api/{action}_task"  # action in {start,pause,resume,stop,unregister}
 ENDPOINT_IS_EXISTS = "/api/is_exists"
 
 # Timeout para o handshake inicial (aguarda o PS4 abrir a porta 12801).
@@ -210,23 +209,6 @@ async def get_task_progress(
     if data is None:
         return {}
     return data
-
-
-async def task_action(
-    ps4_ip: str,
-    action: str,
-    task_id: int,
-    port: int = 12801,
-    timeout: float = REQUEST_TIMEOUT,
-) -> bool:
-    """Executa uma ação numa tarefa: start, pause, resume, stop ou unregister."""
-    endpoint = ENDPOINT_TASK_ACTION.format(action=action)
-    data = await _api_post(
-        ps4_ip, endpoint, {"task_id": task_id}, port=port, timeout=timeout
-    )
-    if data is None:
-        return False
-    return data.get("status") == "success"
 
 
 async def exit_app(
