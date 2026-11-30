@@ -251,6 +251,7 @@ Details that matter:
 - **Akirabox**: the gateway (`akirabox.com/download/...`) redirects to a signed URL on the CDN. If aria2c itself follows this redirect, the CDN responds 403; that's why `curl` resolves the redirect first and aria2c starts directly on the CDN.
 - The real HTTP status of each failure appears in the log (`code 22 (HTTP 403)`). A new link is only requested when the server refuses the link also for `curl`.
 - Tokens and cookies are masked in logs.
+- **NTFS destination (`ntfs3` or ntfs-3g)**: pre-allocating with `fallocate` fails on the in-kernel `ntfs3` driver for files of tens of GB (`fallocate failed ... Invalid argument` in the aria2c output) and can leave the file unreadable. With `ARIA2C_FILE_ALLOCATION=auto` the downloader detects NTFS and uses `--file-allocation=none --stream-piece-selector=inorder`, so the connections write close to the end of what is already on disk; if `fallocate` fails anyway, it retries without pre-allocation. On a nearly full mechanical HD `none` can fragment the file; if the speed drops, try `ARIA2C_FILE_ALLOCATION=prealloc` (slow start, safe on NTFS).
 
 ## Logs
 
@@ -329,6 +330,7 @@ start_bot.sh stop_bot.sh background bot control
 | `Insufficient space` when ordering a game | free space in `DOWNLOAD_DIR` or adjust `MIN_FREE_SPACE_GB` |
 | `File did not pass verification` | the `.pkg` is incomplete or corrupted: delete it from the game folder and order again |
 | `PS4_IP not configured` on startup | set `PS4_IP` in `.env` |
+| `ls`/`rm` answer *Invalid argument* for a file in `DOWNLOAD_DIR` (NTFS) | the NTFS entry is corrupted: `dmesg \| grep ntfs3` shows `failed to extend initialized size`. Stop `aria2c` (`pkill aria2c`), unmount and run `chkdsk /f` on Windows; `ntfsfix` only clears the dirty flag |
 | PS4 does not receive the package | `/status` on the bot; check `PS4_IP`, `PS4_PORT` and DirectPackageInstaller |
 
 ## Contribuindo
