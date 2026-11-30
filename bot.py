@@ -906,7 +906,7 @@ async def run_ps4_installation(
             glog.log(f"All {len(pkgs)} PKGs were transmitted to the PS4.", section="ps4")
 
         # Mensagem de conclusão (msg 4).
-        complete_msg = await context.bot.send_message(
+        await context.bot.send_message(
             chat_id=chat_id,
             text=(
                 "🎉 **Instalação concluída!**\n\n"
