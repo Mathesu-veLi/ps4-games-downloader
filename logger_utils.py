@@ -91,17 +91,25 @@ class GameLogger:
     application are also automatically recorded in this file.
     """
 
-    def __init__(self, query: str, user_info: str = "CLI / Unknown"):
+    def __init__(
+        self,
+        query: str,
+        user_info: str = "CLI / Unknown",
+        logs_dir: str | Path | None = None,
+    ):
         self.query = query
         self.user_info = user_info
         self.started_at = datetime.now()
         self.finished_at: Optional[datetime] = None
 
+        self.logs_dir = Path(logs_dir) if logs_dir is not None else LOGS_DIR
+        self.logs_dir.mkdir(parents=True, exist_ok=True)
+
         safe_query = "".join(c if c.isalnum() else "-" for c in query.strip()).strip("-")
         safe_query = re.sub(r"-+", "-", safe_query) or "game"
         timestamp = self.started_at.strftime("%d-%m-%Y-%H-%M-%S")
         self.filename = f"{safe_query}-{timestamp}.log"
-        self.filepath = LOGS_DIR / self.filename
+        self.filepath = self.logs_dir / self.filename
 
         # Avoid overwriting logs when two identical requests arrive in the same second.
         suffix = 1
@@ -166,7 +174,7 @@ class GameLogger:
             f"• Preference: language {config.PREFERRED_LANGUAGE} | regions {' > '.join(r.value for r in config.PREFERRED_REGIONS)}",
             f"• Destination Folder: {config.DOWNLOAD_DIR} ({disk_info})",
             "• Catalog Site: https://dlpsgame.com",
-            f"• Logs Directory: {LOGS_DIR}",
+            f"• Logs Directory: {self.logs_dir}",
             "=" * 70,
             "",
         ]
